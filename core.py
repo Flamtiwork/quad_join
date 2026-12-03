@@ -1,10 +1,21 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Triangle pairing core.
+"""Triangles -> quads core.
 
 Pure ``bmesh`` / ``mathutils`` code, no ``bpy`` operators, so it can be used
 from scripts and tested in background Blender.
 
-The algorithm:
+Two methods (``Settings.method``):
+
+* ``"LINES"`` (default): grow quads from seeds along the grid lines of the
+  mesh, see ``grow.py``. Optionally the triangles left after growing are
+  joined by Blender's own ``join_triangles`` (``Settings.fill``).
+* ``"SHAPE"``: pair triangles by the shape of the resulting quad, described
+  below.
+
+In both methods protected edges (sharp, seam, material border, UV split) are
+never removed and no vertex moves.
+
+The SHAPE algorithm:
 
 1. Every interior edge shared by two triangles of the working set is a
    candidate. An edge is rejected when it is protected (Mark Sharp, UV seam,
@@ -26,25 +37,28 @@ from dataclasses import dataclass, field
 
 import bmesh
 
+from . import grow as _grow
+
 # Why a triangle was left as a triangle. For a triangle with several blocked
 # edges the reason with the lowest index is reported: protected edges come
 # before geometry limits, because a triangle next to a sharp edge or seam
 # usually has only poor (skewed) partners on its other sides.
 REASONS = (
-    "paired",    # had a valid partner, but it was used by a better quad
     "sharp",     # the edge is marked sharp
     "seam",      # the edge is a UV seam
     "material",  # the edge is a material border
     "uv",        # UV coordinates are not continuous across the edge
+    "lines",     # LINES: the grid line does not continue unambiguously
     "angle",     # the two triangles bend more than the angle limit
     "shape",     # the quad would be concave, degenerate or too skewed
+    "paired",    # every neighbour triangle already went into a quad
     "boundary",  # open edge, non-manifold edge, or the neighbour is not a
                  # triangle of the working set
 )
 _RANK = {r: i for i, r in enumerate(REASONS)}
 
 PROTECTED = frozenset(("uv", "material", "seam", "sharp"))
-GEOMETRY = frozenset(("angle", "shape"))
+GEOMETRY = frozenset(("angle", "shape", "lines"))
 
 _UV_EPS = 1e-6
 # Re-pairing may make a quad at most this much worse (in score units, where
@@ -55,13 +69,20 @@ _HALF_PI = math.pi * 0.5
 
 @dataclass
 class Settings:
+    method: str = "LINES"                     # "LINES" or "SHAPE"
+    # LINES
+    seeds: str = "AUTO"                       # "AUTO" or "SELECTED"
+    line_angle: float = math.radians(35.0)    # max bend of a grid line
+    fill: bool = False                        # join the rest with Blender
+    # SHAPE
     angle_limit: float = math.radians(40.0)  # max bend between the two tris
     shape_limit: float = math.radians(40.0)  # max corner deviation from 90 deg
+    improve: bool = True
+    # both
     keep_sharp: bool = True
     keep_seam: bool = True
     keep_material: bool = True
     keep_uv: bool = True
-    improve: bool = True
 
 
 @dataclass
@@ -301,6 +322,182 @@ def apply(bm, the_plan):
     return new_faces
 
 
+def edge_protection(edge, settings, uv_layers):
+    """Name of the protection that keeps ``edge`` (sharp / seam / material /
+    uv) or None. Edges without exactly two faces return "boundary"."""
+    faces = edge.link_faces
+    if len(faces) != 2:
+        return "boundary"
+    fa, fb = faces
+    if settings.keep_sharp and not edge.smooth:
+        return "sharp"
+    if settings.keep_seam and edge.seam:
+        return "seam"
+    if settings.keep_material and fa.material_index != fb.material_index:
+        return "material"
+    if settings.keep_uv and not _uv_continuous(edge, fa, fb, uv_layers):
+        return "uv"
+    return None
+
+
+def count_poles(faces):
+    """Interior vertices of ``faces`` that do not have exactly 4 edges."""
+    verts = {v for f in faces for v in f.verts}
+    return sum(1 for v in verts if not v.is_boundary and len(v.link_edges) != 4)
+
+
+def classify_left(tris, scope, settings, uv_layers):
+    """{triangle: reason} for triangles that stayed triangles."""
+    out = {}
+    for t in tris:
+        rs = []
+        for e in t.edges:
+            others = [g for g in e.link_faces if g is not t]
+            if len(e.link_faces) != 2 or others[0] not in scope:
+                rs.append("boundary")
+                continue
+            g = others[0]
+            if len(g.verts) != 3:
+                rs.append("paired")
+                continue
+            prot = edge_protection(e, settings, uv_layers)
+            if prot:
+                rs.append(prot)
+            elif settings.method == "SHAPE":
+                _score, reason = evaluate_edge(e, scope, settings, uv_layers)
+                rs.append(reason or "paired")
+            else:
+                rs.append("lines")
+        out[t] = min(rs, key=lambda r: _RANK[r]) if rs else "boundary"
+    return out
+
+
+def _blender_join(bm, faces, settings):
+    """Blender's join_triangles without angle limits, protected edges kept."""
+    kw = dict(faces=faces,
+              cmp_seam=settings.keep_seam, cmp_sharp=settings.keep_sharp,
+              cmp_materials=settings.keep_material, cmp_uvs=settings.keep_uv,
+              angle_face_threshold=math.pi, angle_shape_threshold=math.pi)
+    try:
+        bmesh.ops.join_triangles(bm, topology_influence=1.0, **kw)
+    except TypeError:  # Blender < 4.4 has no topology_influence
+        bmesh.ops.join_triangles(bm, **kw)
+
+
+def selection_seeds(bm, scope=None):
+    """Seeds for LINES with ``seeds="SELECTED"``: selected faces, and selected
+    edges that are not inside the selected faces."""
+    sel_faces = [f for f in bm.faces if f.select and (scope is None or f in scope)]
+    inside = set(sel_faces)
+    sel_edges = [e for e in bm.edges if e.select
+                 and not all(f in inside for f in e.link_faces)]
+    return sel_faces, sel_edges
+
+
+def run(bm, faces=None, settings=None):
+    """Turn triangles of ``bm`` into quads. Returns a report dict.
+
+    ``faces``: faces that may change (default: all). Report keys:
+    ``before`` / ``after`` (whole mesh: tris / quads / ngons), ``joined``
+    (new quads), ``filled`` (of those, made by the Blender fill step),
+    ``seeds``, ``poles_before`` / ``poles_after`` (in the working set),
+    ``left`` ({reason: count}), ``error`` (only when nothing could be done,
+    e.g. no seed selected). ``_left_tris`` ([(verts, normal, reason)]) is
+    for drawing and selecting.
+    """
+    settings = settings or Settings()
+    bm.faces.index_update()
+    scope_idx = None if faces is None else [f.index for f in faces]
+    # Adding a face layer invalidates Python references to faces, so the
+    # working set is carried over by index. The layer then marks it through
+    # the joins (joined faces copy the layer value).
+    layer = bm.faces.layers.int.new("_quad_join_scope")
+    bm.normal_update()
+    bm.faces.ensure_lookup_table()
+    bm.edges.ensure_lookup_table()
+    if scope_idx is None:
+        scope_faces = list(bm.faces)
+        scope = None
+    else:
+        scope_faces = [bm.faces[i] for i in scope_idx]
+        scope = set(scope_faces)
+    for f in scope_faces:
+        f[layer] = 1
+    uv_layers = list(bm.loops.layers.uv.values())
+
+    before = face_counts(bm.faces)
+    poles_before = count_poles(scope_faces)
+    tris_in_scope = sum(1 for f in scope_faces if len(f.verts) == 3)
+    joined = filled = n_seeds = 0
+
+    seed_f = seed_e = ()
+    if settings.method != "SHAPE" and settings.seeds == "SELECTED":
+        seed_f, seed_e = selection_seeds(bm, scope)
+        if not seed_f and not seed_e:
+            bm.faces.layers.int.remove(layer)
+            return {"before": before, "after": dict(before), "joined": 0,
+                    "filled": 0, "seeds": 0, "poles_before": poles_before,
+                    "poles_after": poles_before, "left": {},
+                    "tris_in_scope": tris_in_scope, "_left_tris": [],
+                    "error": "No seed: select a quad, a triangle or an edge "
+                             "between two triangles"}
+
+    try:
+        if settings.method == "SHAPE":
+            p = plan(bm, scope_faces, settings)
+            joined = len(apply(bm, p))
+        else:
+            def can_remove(e):
+                return edge_protection(e, settings, uv_layers) is None
+            diags, n_seeds = _grow.grow(
+                bm, can_remove, scope, seed_f, seed_e,
+                auto=(settings.seeds != "SELECTED"),
+                line_angle=settings.line_angle)
+            if diags:
+                bmesh.ops.dissolve_edges(bm, edges=diags, use_verts=False,
+                                         use_face_split=False)
+            joined = len(diags)
+            if settings.fill:
+                bm.normal_update()
+                cand = [f for f in bm.faces if len(f.verts) == 3 and f[layer]]
+                if cand:
+                    n0 = len(bm.faces)
+                    _blender_join(bm, cand, settings)
+                    filled = n0 - len(bm.faces)
+                    joined += filled
+        bm.normal_update()
+        bm.faces.ensure_lookup_table()
+        scope_after = [f for f in bm.faces if f[layer]]
+        left_tris = [f for f in scope_after if len(f.verts) == 3]
+        left = classify_left(left_tris, set(scope_after), settings, uv_layers)
+        poles_after = count_poles(scope_after)
+        # by vertices: face references die when the layer is removed
+        left_tris_out = [(tuple(f.verts), f.normal.copy(), r)
+                         for f, r in left.items()]
+    finally:
+        bm.faces.layers.int.remove(layer)
+
+    counts = {}
+    for r in left.values():
+        counts[r] = counts.get(r, 0) + 1
+    return {
+        "before": before,
+        "after": face_counts(bm.faces),
+        "joined": joined,
+        "filled": filled,
+        "seeds": n_seeds,
+        "poles_before": poles_before,
+        "poles_after": poles_after,
+        "left": {r: counts[r] for r in REASONS if r in counts},
+        "tris_in_scope": tris_in_scope,
+        "_left_tris": left_tris_out,
+    }
+
+
+# kept for scripts written against 1.0
+join_tris = run
+
+
 def summarize_left(the_plan):
     out = {}
     for r in the_plan.left.values():
@@ -308,37 +505,19 @@ def summarize_left(the_plan):
     return {r: out[r] for r in REASONS if r in out}
 
 
-def join_tris(bm, faces=None, settings=None):
-    """Join triangles of ``bm`` into quads. Returns a report dict.
-
-    Report keys: ``before`` / ``after`` (whole-mesh tris / quads / ngons),
-    ``joined`` (number of new quads), ``left`` ({reason: count} for triangles
-    of the working set that stay triangles).
-    """
-    before = face_counts(bm.faces)
-    p = plan(bm, faces, settings)
-    new_faces = apply(bm, p)
-    after = face_counts(bm.faces)
-    return {
-        "before": before,
-        "after": after,
-        "joined": len(new_faces),
-        "left": summarize_left(p),
-        "tris_in_scope": p.tris_in_scope,
-    }
-
-
 def merge_reports(reports):
     total = {"before": {"tris": 0, "quads": 0, "ngons": 0},
              "after": {"tris": 0, "quads": 0, "ngons": 0},
-             "joined": 0, "left": {}, "tris_in_scope": 0, "objects": 0}
+             "joined": 0, "filled": 0, "seeds": 0, "poles_before": 0,
+             "poles_after": 0, "left": {}, "tris_in_scope": 0, "objects": 0}
     for r in reports:
         total["objects"] += 1
         for k in ("before", "after"):
             for kk in total[k]:
                 total[k][kk] += r[k][kk]
-        total["joined"] += r["joined"]
-        total["tris_in_scope"] += r["tris_in_scope"]
+        for k in ("joined", "filled", "seeds", "poles_before", "poles_after",
+                  "tris_in_scope"):
+            total[k] += r.get(k, 0)
         for k, v in r["left"].items():
             total["left"][k] = total["left"].get(k, 0) + v
     total["left"] = {r: total["left"][r] for r in REASONS if r in total["left"]}
@@ -347,11 +526,19 @@ def merge_reports(reports):
 
 def format_report(rep):
     b, a = rep["before"], rep["after"]
+    quads = "Quads: %d -> %d (+%d" % (b["quads"], a["quads"], rep["joined"])
+    if rep.get("filled"):
+        quads += ", %d by fill" % rep["filled"]
+    quads += ")"
     lines = [
         "Triangles: %d -> %d" % (b["tris"], a["tris"]),
-        "Quads: %d -> %d (+%d)" % (b["quads"], a["quads"], rep["joined"]),
+        quads,
         "N-gons: %d -> %d" % (b["ngons"], a["ngons"]),
+        "Poles: %d -> %d" % (rep.get("poles_before", 0),
+                             rep.get("poles_after", 0)),
     ]
+    if rep.get("seeds"):
+        lines.append("Seeds: %d" % rep["seeds"])
     if rep["left"]:
         lines.append("Kept as triangles: " + ", ".join(
             "%s %d" % (k, v) for k, v in rep["left"].items()))

@@ -3,7 +3,8 @@
 
 Green lines: edges that will be removed.
 Triangles that stay: orange = protected (sharp / seam / material / UV),
-red = geometry (angle / shape), blue = boundary or partner taken.
+red = the grid line does not continue, or the angle / shape limit,
+blue = mesh border or no free neighbour triangle.
 The overlay is a snapshot in world space; it is cleared on file load and
 after applying the join.
 """
@@ -39,8 +40,10 @@ def _group(reason):
     return "other"
 
 
-def collect(obj, bm, the_plan):
-    """Add the plan of one object (``bm`` in object space) to the overlay."""
+def collect(obj, removed, left):
+    """Add one object to the overlay. ``removed``: [(vert, vert)] edges that
+    the join removes; ``left``: [(verts, normal, reason)] triangles that
+    stay. Object space."""
     mw = obj.matrix_world
     dims = max(obj.dimensions) if max(obj.dimensions) > 0 else 1.0
     offset = dims * 5e-4  # lift overlay off the surface to avoid z-fighting
@@ -53,14 +56,14 @@ def collect(obj, bm, the_plan):
             w = w + wn.normalized() * offset
         return w.to_tuple()
 
-    for e, fa, fb in the_plan.pairs:
-        n = (fa.normal + fb.normal)
-        for v in e.verts:
-            _state["lines"].append(lift(v, n))
-    for f, reason in the_plan.left.items():
+    for va, vb in removed:
+        n = va.normal + vb.normal
+        _state["lines"].append(lift(va, n))
+        _state["lines"].append(lift(vb, n))
+    for verts, normal, reason in left:
         bucket = _state["tris"][_group(reason)]
-        for v in f.verts:
-            bucket.append(lift(v, f.normal))
+        for v in verts:
+            bucket.append(lift(v, normal))
     _state["batches"] = None
 
 

@@ -43,8 +43,58 @@ ADDON = load_addon()
 core = sys.modules[ADDON.__name__ + ".core"]
 
 
+def S(**kw):
+    """Settings for the Best Shape method."""
+    return core.Settings(method="SHAPE", **kw)
+
+
+def L(**kw):
+    """Settings for the Grid Lines method."""
+    return core.Settings(method="LINES", **kw)
+
+
 # ---------------------------------------------------------------------------
 # mesh builders
+
+def wavy_grid(n=16, seed=7, shear=0.0):
+    """Curved n x n quad grid, every quad cut along a random diagonal.
+    Returns (verts, tris, truth) where truth is the set of original quads as
+    frozensets of vertex indices."""
+    import random
+    rnd = random.Random(seed)
+    verts = []
+    for j in range(n + 1):
+        for i in range(n + 1):
+            x, y = i / n, j / n * 0.8
+            verts.append((x + shear * y, y,
+                          0.08 * math.sin(x * 3.0) + 0.05 * (j / n) ** 2))
+    tris, truth = [], set()
+    for j in range(n):
+        for i in range(n):
+            a = j * (n + 1) + i
+            b, c, d = a + 1, a + n + 2, a + n + 1
+            truth.add(frozenset((a, b, c, d)))
+            if rnd.random() < 0.5:
+                tris += [(a, b, c), (a, c, d)]
+            else:
+                tris += [(a, b, d), (b, c, d)]
+    return verts, tris, truth
+
+
+def bm_from(verts, tris):
+    bm = bmesh.new()
+    bv = [bm.verts.new(v) for v in verts]
+    for t in tris:
+        bm.faces.new([bv[i] for i in t])
+    bm.verts.index_update()
+    bm.faces.ensure_lookup_table()
+    bm.edges.ensure_lookup_table()
+    return bm
+
+
+def quads_of(bm):
+    return {frozenset(v.index for v in f.verts)
+            for f in bm.faces if len(f.verts) == 4}
 
 def grid_bm(n=4, size=2.0, triangulate=True):
     bm = bmesh.new()
@@ -94,7 +144,7 @@ def edge_keys(edges):
 def test_grid_all_quads():
     bm = grid_bm(4)
     assert len(bm.faces) == 32
-    rep = core.join_tris(bm)
+    rep = core.join_tris(bm, settings=S())
     assert rep["after"] == {"tris": 0, "quads": 16, "ngons": 0}, rep
     assert rep["joined"] == 16
     assert rep["before"]["tris"] - rep["after"]["tris"] == 2 * rep["joined"]
@@ -118,7 +168,7 @@ def test_grid_keeps_sharp_seam_material_lines():
         if f.calc_center_median().x > 0.5:
             f.material_index = 1
     sharp_k, seam_k = edge_keys(sharp), edge_keys(seam)
-    rep = core.join_tris(bm)
+    rep = core.join_tris(bm, settings=S())
     assert rep["after"]["tris"] == 0 and rep["after"]["quads"] == 16, rep
     assert edge_keys([e for e in bm.edges if not e.smooth]) == sharp_k
     assert edge_keys([e for e in bm.edges if e.seam]) == seam_k
@@ -133,7 +183,7 @@ def test_sharp_diagonals_stay():
     assert len(diags) == 4
     diags[0].smooth = False
     diags[1].smooth = False
-    rep = core.join_tris(bm)
+    rep = core.join_tris(bm, settings=S())
     assert rep["after"]["tris"] == 4 and rep["after"]["quads"] == 2, rep
     assert rep["left"] == {"sharp": 4}, rep
     assert sum(1 for e in bm.edges if not e.smooth) == 2
@@ -141,26 +191,26 @@ def test_sharp_diagonals_stay():
     bm = grid_bm(2)
     for e in diagonals(bm)[:2]:
         e.smooth = False
-    rep = core.join_tris(bm, settings=core.Settings(keep_sharp=False))
+    rep = core.join_tris(bm, settings=S(keep_sharp=False))
     assert rep["after"]["tris"] == 0, rep
 
 
 def test_seam_and_material_on_diagonal():
     bm, e, f1, f2 = quad_pair_bm()
     e.seam = True
-    rep = core.join_tris(bm)
+    rep = core.join_tris(bm, settings=S())
     assert rep["joined"] == 0 and rep["left"] == {"seam": 2}, rep
     bm, e, f1, f2 = quad_pair_bm()
     e.seam = True
-    assert core.join_tris(bm, settings=core.Settings(keep_seam=False))["joined"] == 1
+    assert core.join_tris(bm, settings=S(keep_seam=False))["joined"] == 1
 
     bm, e, f1, f2 = quad_pair_bm()
     f2.material_index = 1
-    rep = core.join_tris(bm)
+    rep = core.join_tris(bm, settings=S())
     assert rep["joined"] == 0 and rep["left"] == {"material": 2}, rep
     bm, e, f1, f2 = quad_pair_bm()
     f2.material_index = 1
-    assert core.join_tris(bm, settings=core.Settings(keep_material=False))["joined"] == 1
+    assert core.join_tris(bm, settings=S(keep_material=False))["joined"] == 1
 
 
 def test_uv_split_on_diagonal():
@@ -174,10 +224,10 @@ def test_uv_split_on_diagonal():
             l[uv].uv = l[uv].uv + type(l[uv].uv)((2.0, 0.0))
         return bm, uv, f1, f2
     bm, uv, f1, f2 = make()
-    rep = core.join_tris(bm)
+    rep = core.join_tris(bm, settings=S())
     assert rep["joined"] == 0 and rep["left"] == {"uv": 2}, rep
     bm, uv, f1, f2 = make()
-    rep = core.join_tris(bm, settings=core.Settings(keep_uv=False))
+    rep = core.join_tris(bm, settings=S(keep_uv=False))
     assert rep["joined"] == 1, rep
 
     # continuous UVs are kept on the new quad's loops
@@ -186,7 +236,7 @@ def test_uv_split_on_diagonal():
     for f in (f1, f2):
         for l in f.loops:
             l[uv].uv = (l.vert.co.x * 0.5, l.vert.co.y * 0.25)
-    core.join_tris(bm)
+    core.join_tris(bm, settings=S())
     (q,) = bm.faces
     assert len(q.verts) == 4
     for l in q.loops:
@@ -196,10 +246,10 @@ def test_uv_split_on_diagonal():
 
 def test_angle_limit():
     bm, *_ = quad_pair_bm(z_fold=1.0)  # strong fold (~55 deg)
-    rep = core.join_tris(bm)
+    rep = core.join_tris(bm, settings=S())
     assert rep["joined"] == 0 and rep["left"] == {"angle": 2}, rep
     bm, *_ = quad_pair_bm(z_fold=1.0)
-    rep = core.join_tris(bm, settings=core.Settings(angle_limit=math.radians(80)))
+    rep = core.join_tris(bm, settings=S(angle_limit=math.radians(80)))
     assert rep["joined"] == 1, rep
 
 
@@ -212,7 +262,7 @@ def test_concave_never_joined():
     b = bm.verts.new((1, -0.5, 0))
     bm.faces.new((v0, v1, a))
     bm.faces.new((v1, v0, b))
-    rep = core.join_tris(bm, settings=core.Settings(
+    rep = core.join_tris(bm, settings=S(
         angle_limit=math.pi, shape_limit=math.radians(89)))
     assert rep["joined"] == 0 and rep["left"] == {"shape": 2}, rep
 
@@ -226,9 +276,9 @@ def test_skewed_pair_needs_shape_limit():
         bm.faces.new((vs[0], vs[1], vs[2]))
         bm.faces.new((vs[0], vs[2], vs[3]))
         return bm
-    rep = core.join_tris(make())
+    rep = core.join_tris(make(), settings=S())
     assert rep["joined"] == 0 and rep["left"] == {"shape": 2}, rep
-    rep = core.join_tris(make(), settings=core.Settings(
+    rep = core.join_tris(make(), settings=S(
         shape_limit=math.radians(50)))
     assert rep["joined"] == 1, rep
 
@@ -237,14 +287,14 @@ def test_boundary_single_tri():
     bm = bmesh.new()
     vs = [bm.verts.new(c) for c in ((0, 0, 0), (1, 0, 0), (0, 1, 0))]
     bm.faces.new(vs)
-    rep = core.join_tris(bm)
+    rep = core.join_tris(bm, settings=S())
     assert rep["joined"] == 0 and rep["left"] == {"boundary": 1}, rep
 
 
 def test_scope_subset():
     bm = grid_bm(4)
     faces = [f for f in bm.faces if f.calc_center_median().x < 0]
-    rep = core.join_tris(bm, faces)
+    rep = core.join_tris(bm, faces, settings=S())
     assert rep["joined"] == 8, rep
     assert rep["after"]["tris"] == 16 and rep["after"]["quads"] == 8, rep
 
@@ -255,8 +305,8 @@ def test_improve_not_worse_on_sphere():
         bmesh.ops.create_uvsphere(bm, u_segments=24, v_segments=16, radius=1)
         bmesh.ops.triangulate(bm, faces=bm.faces[:], quad_method="ALTERNATE")
         return bm
-    a = core.join_tris(sphere(), settings=core.Settings(improve=False))
-    b = core.join_tris(sphere(), settings=core.Settings(improve=True))
+    a = core.join_tris(sphere(), settings=S(improve=False))
+    b = core.join_tris(sphere(), settings=S(improve=True))
     assert b["joined"] >= a["joined"], (a, b)
     assert b["after"]["ngons"] == 0
     # the 24*14 quad band must come back fully
@@ -268,6 +318,124 @@ def test_plan_does_not_modify():
     n = len(bm.faces)
     p = core.plan(bm)
     assert len(p.pairs) == 9 and len(bm.faces) == n
+
+
+# --- Grid Lines method ------------------------------------------------------
+
+def test_lines_is_default():
+    assert core.Settings().method == "LINES"
+
+
+def test_lines_curved_grid_recovers_quads():
+    verts, tris, truth = wavy_grid()
+    bm = bm_from(verts, tris)
+    rep = core.run(bm, settings=L())
+    got = quads_of(bm)
+    rec = len(got & truth) / len(truth)
+    assert rec >= 0.98, (rec, rep)
+    assert got <= truth, "a quad that is not in the original grid"
+    assert len(bm.verts) == len(verts)
+    assert rep["poles_after"] < rep["poles_before"], rep
+
+
+def test_lines_sheared_grid():
+    # parallelogram cells (~73 deg): pairing must follow the rows
+    verts, tris, truth = wavy_grid(shear=0.3, seed=11)
+    bm = bm_from(verts, tris)
+    core.run(bm, settings=L())
+    got = quads_of(bm)
+    assert len(got & truth) / len(truth) >= 0.95 and got <= truth
+
+
+def test_lines_single_seed_grows_over_mesh():
+    verts, tris, truth = wavy_grid()
+    bm = bm_from(verts, tris)
+    bm.faces[len(tris) // 2].select_set(True)
+    rep = core.run(bm, settings=L(seeds="SELECTED"))
+    got = quads_of(bm)
+    assert rep["seeds"] == 1, rep
+    assert len(got & truth) / len(truth) >= 0.95 and got <= truth, rep
+
+
+def test_lines_selected_without_seed_is_error():
+    verts, tris, _truth = wavy_grid(n=4)
+    bm = bm_from(verts, tris)
+    rep = core.run(bm, settings=L(seeds="SELECTED"))
+    assert "error" in rep and rep["joined"] == 0
+    assert len(bm.faces) == len(tris)
+
+
+def test_lines_keeps_protected_diagonals():
+    verts, tris, truth = wavy_grid(n=8)
+    for kind in ("seam", "sharp", "uv"):
+        bm = bm_from(verts, tris)
+        diag = next(e for e in bm.edges if len(e.link_faces) == 2 and
+                    frozenset(v.index for f in e.link_faces for v in f.verts)
+                    in truth)
+        key = frozenset(v.index for v in diag.verts)
+        if kind == "seam":
+            diag.seam = True
+        elif kind == "sharp":
+            diag.smooth = False
+        else:
+            uv = bm.loops.layers.uv.new("UVMap")
+            for f in bm.faces:
+                for l in f.loops:
+                    l[uv].uv = (l.vert.co.x, l.vert.co.y)
+            f2 = diag.link_faces[1]
+            for l in f2.loops:
+                l[uv].uv = (l.vert.co.x + 5.0, l.vert.co.y)
+        for fill in (False, True):
+            b2 = bm.copy()
+            rep = core.run(b2, settings=L(fill=fill))
+            b2.verts.index_update()
+            assert any(frozenset(v.index for v in e.verts) == key
+                       for e in b2.edges), (kind, fill)
+            assert rep["left"].get(kind, 0) >= 2, (kind, fill, rep)
+            b2.free()
+
+
+def test_lines_material_border_is_kept():
+    verts, tris, truth = wavy_grid(n=8)
+    bm = bm_from(verts, tris)
+    for f in bm.faces:
+        if f.calc_center_median().x > 0.5:
+            f.material_index = 1
+    rep = core.run(bm, settings=L(fill=True))
+    # the border runs along the grid line x = 0.5: every cell is one material
+    assert rep["after"]["quads"] == 64, rep
+    border = [e for e in bm.edges if len(e.link_faces) == 2 and
+              e.link_faces[0].material_index != e.link_faces[1].material_index]
+    assert len(border) == 8, len(border)
+    # one cell split between two materials must stay two triangles
+    bm = bm_from(verts, tris)
+    t = bm.faces[0]
+    t.material_index = 1
+    rep = core.run(bm, settings=L(fill=True))
+    assert rep["left"].get("material", 0) >= 2, rep
+
+
+def test_lines_fill_joins_more():
+    def sphere():
+        bm = bmesh.new()
+        bmesh.ops.create_uvsphere(bm, u_segments=24, v_segments=16, radius=1)
+        bmesh.ops.triangulate(bm, faces=bm.faces[:], quad_method="ALTERNATE")
+        return bm
+    a = core.run(sphere(), settings=L(fill=False))
+    b = core.run(sphere(), settings=L(fill=True))
+    assert b["after"]["tris"] <= a["after"]["tris"], (a, b)
+    assert b["filled"] == b["joined"] - a["joined"], (a, b)
+    assert a["joined"] >= 24 * 14 * 0.9, a
+
+
+def test_lines_scope_subset():
+    verts, tris, truth = wavy_grid(n=8)
+    bm = bm_from(verts, tris)
+    faces = [f for f in bm.faces if f.calc_center_median().x < 0.5]
+    rep = core.run(bm, faces, settings=L())
+    got = quads_of(bm)
+    assert got <= truth and len(got) == 32, (len(got), rep)
+    assert rep["after"]["tris"] == 64
 
 
 # --- operator tests ---------------------------------------------------------
@@ -314,7 +482,7 @@ def test_operator_copy_and_replace():
     ob.select_set(True)
     bpy.context.view_layer.objects.active = ob
 
-    assert bpy.ops.mesh.quad_join(result="COPY") == {"FINISHED"}
+    assert bpy.ops.mesh.quad_join(result="COPY", method="SHAPE") == {"FINISHED"}
     copy = bpy.data.objects.get("Part_quads")
     assert copy is not None
     assert _counts(ob.data) == {3: 32, 4: 0}, _counts(ob.data)  # untouched
@@ -327,7 +495,7 @@ def test_operator_copy_and_replace():
     copy.select_set(False)
     ob.select_set(True)
     bpy.context.view_layer.objects.active = ob
-    assert bpy.ops.mesh.quad_join(result="REPLACE") == {"FINISHED"}
+    assert bpy.ops.mesh.quad_join(result="REPLACE", method="SHAPE") == {"FINISHED"}
     assert _counts(ob.data) == {3: 6, 4: 13}
     assert sum(1 for e in ob.data.edges if e.use_edge_sharp) == 3
 
@@ -349,7 +517,7 @@ def test_operator_edit_mode_selection():
     assert not ADDON.preview.is_active()
     bpy.ops.object.mode_set(mode="OBJECT")
     assert _counts(ob.data) == {3: 16, 4: 8}, _counts(ob.data)
-    assert all(p.select for p in ob.data.polygons if p.loop_total == 4)
+    assert not any(p.select for p in ob.data.polygons)  # no triangles left in scope
 
 
 def test_operator_preview_object_mode():
@@ -362,6 +530,45 @@ def test_operator_preview_object_mode():
     assert len(ADDON.preview._state["lines"]) == 8  # 4 edges * 2 points
     assert bpy.ops.mesh.quad_join_preview_clear() == {"FINISHED"}
     assert not ADDON.preview.is_active()
+
+
+def test_operator_lines_edit_mode_seed():
+    _reset_scene()
+    verts, tris, truth = wavy_grid()
+    me = bpy.data.meshes.new("Wavy")
+    me.from_pydata(verts, [], tris)
+    me.update()
+    ob = bpy.data.objects.new("Wavy", me)
+    bpy.context.scene.collection.objects.link(ob)
+    for o in bpy.context.scene.objects:
+        o.select_set(False)
+    ob.select_set(True)
+    bpy.context.view_layer.objects.active = ob
+    for p in me.polygons:
+        p.select = p.index == len(tris) // 2
+    bpy.ops.object.mode_set(mode="EDIT")
+    assert bpy.ops.mesh.quad_join_preview(seeds="SELECTED") == {"FINISHED"}
+    n_lines = len(ADDON.preview._state["lines"])
+    assert bpy.ops.mesh.quad_join(seeds="SELECTED") == {"FINISHED"}
+    bpy.ops.object.mode_set(mode="OBJECT")
+    got = {frozenset(p.vertices) for p in me.polygons if p.loop_total == 4}
+    assert len(got & truth) / len(truth) >= 0.95 and got <= truth
+    assert n_lines == 2 * len(got), (n_lines, len(got))
+    # remaining triangles are selected, quads are not
+    assert all(p.select == (p.loop_total == 3) for p in me.polygons)
+
+
+def test_operator_lines_no_seed_cancels():
+    _reset_scene()
+    ob = _new_object("NoSeed", grid_bm(2))
+    ob.select_set(True)
+    bpy.context.view_layer.objects.active = ob
+    for p in ob.data.polygons:
+        p.select = False
+    bpy.ops.object.mode_set(mode="EDIT")
+    assert bpy.ops.mesh.quad_join(seeds="SELECTED") == {"CANCELLED"}
+    assert "No seed" in ADDON.operators.LAST_REPORT[0]
+    bpy.ops.object.mode_set(mode="OBJECT")
 
 
 def main():

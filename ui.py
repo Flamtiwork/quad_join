@@ -28,7 +28,7 @@ class VIEW3D_PT_quad_join(bpy.types.Panel):
         s = context.scene.quad_join
         layout.use_property_split = True
         layout.use_property_decorate = False
-        operators._draw_settings(layout, s)
+        operators._draw_settings(layout, s, context)
 
         layout.separator()
         row = layout.row(align=True)
@@ -61,8 +61,8 @@ class VIEW3D_PT_quad_join(bpy.types.Panel):
             box = layout.box()
             box.label(text="Green: edges to remove")
             box.label(text="Orange: kept by sharp/seam/material/UV")
-            box.label(text="Red: kept by angle/shape")
-            box.label(text="Blue: border or partner taken")
+            box.label(text="Red: line does not continue / angle / shape")
+            box.label(text="Blue: mesh border or no free neighbour")
 
 
 def _menu_edit(self, context):

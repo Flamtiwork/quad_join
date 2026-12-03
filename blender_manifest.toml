@@ -1,9 +1,9 @@
 schema_version = "1.0.0"
 
 id = "quad_join"
-version = "1.0.0"
+version = "1.1.0"
 name = "Quad Join"
-tagline = "Join triangles into quads, keeping sharps, seams and materials"
+tagline = "Tris to quads along grid lines, keeping sharps, seams, materials"
 maintainer = "Flamtiwork"
 type = "add-on"
 

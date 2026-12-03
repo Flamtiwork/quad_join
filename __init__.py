@@ -5,9 +5,9 @@ UV seams, material borders or UV splits, with a preview and a report."""
 import bpy
 from bpy.app.handlers import persistent
 
-from . import core, operators, preview, ui
+from . import core, grow, operators, preview, ui
 
-__all__ = ("core",)
+__all__ = ("core", "grow")
 
 
 @persistent

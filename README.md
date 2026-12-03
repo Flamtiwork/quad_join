@@ -1,33 +1,56 @@
 # Quad Join
 
-A Blender extension that joins pairs of triangles into quads **without removing
-edges you care about**: sharp edges (Mark Sharp), UV seams, material borders
-and UV splits stay exactly where they are. No vertex is moved.
-
-Blender's built-in *Tris to Quads* can do the same with its "Compare" options,
-but they are off by default and it gives no feedback. Quad Join keeps the
-protected edges by default, shows the result before you apply it, and tells
-you in numbers what happened and why some triangles were left.
+A Blender extension that turns triangles back into quads **the way a modeller
+does it by hand**: start from a clean cell, follow the grid lines, remove only
+the diagonals. Edges you care about stay exactly where they are: sharp edges
+(Mark Sharp), UV seams, material borders and UV splits. No vertex is moved.
 
 [Русская версия](README.ru.md)
+
+## Two methods
+
+**Grid Lines** (default). Quads grow from a seed along the grid lines of the
+mesh:
+
+1. A seed is an almost rectangular pair of triangles in a calm area (found
+   automatically), or what you select in Edit Mode: a quad, a triangle or an
+   edge between two triangles.
+2. The sides of finished quads are extended through their corner vertices.
+   An edge that continues such a side straight on is a *grid line* and is
+   never removed.
+3. In the next cell the edge that is not on a line, the diagonal, is
+   removed. Which diagonal that is follows from the neighbours' lines, not
+   from the shape of the cell, so neighbouring cells may have their diagonals
+   in different directions and still come out right.
+4. Cells with the straightest continuation go first.
+5. Where a line does not continue clearly (rows converge, a fan, a crease,
+   the end of a row) growing stops and the triangles are left for you.
+   Optionally *Fill Remaining* joins them with Blender's Tris to Quads.
+
+**Best Shape**. Each pair of triangles is scored by the quad it would make
+(flat and square is best) and pairs are joined best first, like Blender's
+*Tris to Quads*, with a re-pairing pass that leaves fewer triangles.
+Fast and complete, but it does not look at the neighbours' lines.
 
 ## Features
 
 - **Safe by default**: sharp edges, UV seams, material borders and UV
-  discontinuities (any UV map) are never dissolved. Each can be turned off.
-- **Preview**: a viewport overlay shows the edges that will be removed (green)
-  and the triangles that will stay, colored by reason:
-  orange = protected edge, red = angle or shape limit, blue = mesh border or
-  the partner was used by a better quad. The mesh is not changed.
+  discontinuities (any UV map) are never dissolved, in both methods and in
+  the fill step. Each protection can be turned off.
+- **Preview**: a viewport overlay shows the edges that will be removed
+  (green) and the triangles that will stay, colored by reason: orange =
+  protected edge, red = the grid line does not continue (or the angle / shape
+  limit), blue = mesh border or no free neighbour. The mesh is not changed.
 - **Result in a copy**: in Object Mode the result goes to a new object
   `<name>_quads` (same transform, modifiers, materials and per-face
-  materials). The original is left untouched. *Join in Place* is available too.
-- **Edit Mode**: works on the selected faces only.
-- **Report**: triangles before → after, quads, n-gons, and how many triangles
-  were kept for each reason (sharp, seam, material, uv, angle, shape,
-  boundary, paired). Shown in the sidebar and in the status bar.
-- **Better pairing**: after a best-first pass, neighbours are re-paired to
-  leave fewer triangles, without trading a good quad for bad ones.
+  materials). The original is left untouched. *Join in Place* is available.
+- **Edit Mode**: automatic seeds work inside the selected faces; *From
+  Selection* grows from the selected elements over the whole connected mesh.
+  After joining, the remaining triangles are selected.
+- **Report**: triangles before → after, quads, n-gons, poles (interior
+  vertices without exactly four edges), seeds, and how many triangles were
+  kept for each reason (sharp, seam, material, uv, lines, angle, shape,
+  paired, boundary). Shown in the sidebar and in the status bar.
 
 ## Install
 
@@ -36,21 +59,23 @@ you in numbers what happened and why some triangles were left.
 2. In Blender: *Edit → Preferences → Get Extensions → ⌄ → Install from Disk…*
    and pick the zip (or drag the zip into the Blender window).
 
-Requires Blender 4.2 or newer. Tested on 4.3, 4.5 and 5.1.
+Requires Blender 4.2 or newer. Tested on 4.3, 4.5 and 5.1. Topology-aware
+fill (Topology Influence) is used on Blender 4.4+.
 
 ## Use
 
 Sidebar (`N`) → **Quad Join** tab, in Object Mode or Edit Mode.
 
-| Setting | Meaning |
-|---|---|
-| Max Angle | Largest bend between two triangles that may become one quad (default 40°). |
-| Max Shape Error | Largest deviation of any quad corner from 90° (default 40°). Concave quads are never made. |
-| Keep Sharp Edges | Do not remove edges marked sharp. |
-| Keep UV Seams | Do not remove UV seams. |
-| Keep Material Borders | Do not join triangles with different materials. |
-| Keep UV Splits | Do not join triangles whose UVs are not continuous across the shared edge. |
-| Maximize Quads | Re-pair neighbours after the first pass to leave fewer triangles. |
+| Setting | Method | Meaning |
+|---|---|---|
+| Method | | Grid Lines or Best Shape. |
+| Seeds | Grid Lines, Edit Mode | *Automatic*: most rectangular pairs, inside the selected faces. *From Selection*: grow from the selected quads, triangles or edges over the whole connected mesh. |
+| Max Line Bend | Grid Lines | How much a grid line may bend at a vertex and still continue (default 35°). Lower is more accurate, higher grows further. |
+| Fill Remaining | Grid Lines | Join the triangles left after growing with Blender's Tris to Quads (no angle limits, protected edges kept). More quads, but paired by shape. |
+| Max Angle | Best Shape | Largest bend between two triangles that may become one quad (default 40°). |
+| Max Shape Error | Best Shape | Largest deviation of any quad corner from 90° (default 40°). Concave quads are never made. |
+| Maximize Quads | Best Shape | Re-pair neighbours after the first pass to leave fewer triangles. |
+| Keep Sharp Edges / UV Seams / Material Borders / UV Splits | both | Edges that are never removed. |
 
 Buttons:
 
@@ -66,35 +91,25 @@ The operators are also in *Edit Mode → Face* menu and the *Object* menu:
 ### From Python
 
 ```python
-import bmesh
+import bmesh, math
 from bl_ext.user_default.quad_join import core  # module path of the installed extension
 
 bm = bmesh.new()
 bm.from_mesh(obj.data)
-report = core.join_tris(bm, settings=core.Settings(keep_uv=False))
+report = core.run(bm, settings=core.Settings(method="LINES",
+                                              line_angle=math.radians(35),
+                                              fill=True))
 bm.to_mesh(obj.data)
 bm.free()
-print(core.format_report(report))
+print("\n".join(core.format_report(report)))
 ```
 
-`core.plan(bm, faces, settings)` returns the planned pairs and the reason for
-each triangle that stays, without changing the mesh.
+`core.run(bm, faces=None, settings=None)` works on all faces or on the given
+ones. `grow.grow(...)` and `core.plan(...)` return the planned edges / pairs
+without changing the mesh.
 
-## How it works
-
-1. Every edge shared by two triangles of the working set is a candidate.
-   It is rejected when it is protected, when the triangles bend more than
-   *Max Angle*, or when the quad would be concave or skewed more than
-   *Max Shape Error*.
-2. Candidates are scored (flat and square = best) and paired best first,
-   each triangle at most once.
-3. *Maximize Quads*: an unpaired triangle may take a paired neighbour if that
-   neighbour's old partner can pair with another free triangle.
-4. Each pair is joined into one face (`bmesh.utils.face_join`), so vertices,
-   UVs and other loop data stay as they were.
-
-Not in scope: rebuilding edge flow or remeshing. Long thin triangles stay
-triangles; use a retopology tool for that.
+Not in scope: rebuilding edge flow or remeshing. Long thin triangles and
+fans stay triangles; use a retopology tool for those.
 
 ## Development
 

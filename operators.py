@@ -14,18 +14,63 @@ LAST_REPORT = []
 def _settings_props():
     """Property definitions shared by the operators and the panel settings."""
     return {
+        "method": EnumProperty(
+            name="Method",
+            description="How triangles are paired",
+            items=(
+                ("LINES", "Grid Lines",
+                 "Grow quads from seeds along the grid lines of the mesh, "
+                 "like detriangulating by hand. Stops where a line does not "
+                 "continue clearly"),
+                ("SHAPE", "Best Shape",
+                 "Pair triangles by the shape of the resulting quad, best "
+                 "first (like Blender's Tris to Quads)"),
+            ),
+            default="LINES"),
+        "seeds": EnumProperty(
+            name="Seeds",
+            description="Grid Lines: where growing starts",
+            items=(
+                ("AUTO", "Automatic",
+                 "Start from the most rectangular triangle pairs, calm "
+                 "areas first. Edit Mode: inside the selected faces"),
+                ("SELECTED", "From Selection",
+                 "Edit Mode: start from the selected quads, triangles or "
+                 "edges between two triangles and grow over the whole "
+                 "connected mesh"),
+            ),
+            default="AUTO"),
+        "line_angle": FloatProperty(
+            name="Max Line Bend",
+            description="Grid Lines: how much a grid line may bend at a "
+                        "vertex and still count as continuing. Lower is "
+                        "more accurate, higher grows further",
+            subtype="ANGLE", default=math.radians(35.0),
+            min=math.radians(5.0), max=math.radians(80.0), step=100),
+        "fill": BoolProperty(
+            name="Fill Remaining",
+            description="Grid Lines: join the triangles left after growing "
+                        "with Blender's Tris to Quads (no angle limits, "
+                        "protected edges kept). More quads, but those are "
+                        "paired by shape, not by lines",
+            default=False),
         "angle_limit": FloatProperty(
             name="Max Angle",
-            description="Largest bend between two triangles that may become "
-                        "one quad",
+            description="Best Shape: largest bend between two triangles "
+                        "that may become one quad",
             subtype="ANGLE", default=math.radians(40.0),
             min=0.0, max=math.pi, step=100),
         "shape_limit": FloatProperty(
             name="Max Shape Error",
-            description="Largest deviation of a quad corner from 90 degrees. "
-                        "Concave quads are never made",
+            description="Best Shape: largest deviation of a quad corner "
+                        "from 90 degrees. Concave quads are never made",
             subtype="ANGLE", default=math.radians(40.0),
             min=0.0, max=math.radians(89.0), step=100),
+        "improve": BoolProperty(
+            name="Maximize Quads",
+            description="Best Shape: re-pair neighbours after the first "
+                        "pass to leave fewer triangles",
+            default=True),
         "keep_sharp": BoolProperty(
             name="Keep Sharp Edges",
             description="Never remove edges marked sharp", default=True),
@@ -41,19 +86,17 @@ def _settings_props():
             description="Never join triangles whose UVs are not continuous "
                         "across the shared edge (any UV map)",
             default=True),
-        "improve": BoolProperty(
-            name="Maximize Quads",
-            description="Re-pair neighbours after the first pass to leave "
-                        "fewer triangles",
-            default=True),
     }
 
 
 SETTING_KEYS = tuple(_settings_props().keys())
 
 
-def _make_settings(op):
-    return core.Settings(**{k: getattr(op, k) for k in SETTING_KEYS})
+def _make_settings(op, context):
+    s = core.Settings(**{k: getattr(op, k) for k in SETTING_KEYS})
+    if context.mode != "EDIT_MESH":
+        s.seeds = "AUTO"
+    return s
 
 
 def _edit_targets(context):
@@ -84,21 +127,43 @@ def _set_report(lines):
     preview._redraw()
 
 
-def _draw_settings(layout, data):
+def _scope(bm, settings, edit):
+    """Faces the join may change: Edit Mode + automatic seeds = selection."""
+    if edit and settings.seeds == "AUTO":
+        return [f for f in bm.faces if f.select]
+    return None
+
+
+def _draw_settings(layout, data, context):
     col = layout.column()
-    col.prop(data, "angle_limit")
-    col.prop(data, "shape_limit")
+    col.prop(data, "method")
+    if data.method == "LINES":
+        if context.mode == "EDIT_MESH":
+            col.prop(data, "seeds")
+        col.prop(data, "line_angle")
+        col.prop(data, "fill")
+    else:
+        col.prop(data, "angle_limit")
+        col.prop(data, "shape_limit")
+        col.prop(data, "improve")
     col.separator()
     col.prop(data, "keep_sharp")
     col.prop(data, "keep_seam")
     col.prop(data, "keep_material")
     col.prop(data, "keep_uv")
-    col.prop(data, "improve")
+
+
+def _select_only(bm, faces):
+    for f in bm.faces:
+        f.select_set(False)
+    for f in faces:
+        f.select_set(True)
+    bm.select_flush_mode()
 
 
 class MESH_OT_quad_join(bpy.types.Operator):
-    """Join pairs of triangles into quads without removing sharp edges, \
-UV seams, material borders or UV splits"""
+    """Turn triangles into quads without removing sharp edges, UV seams, \
+material borders or UV splits"""
     bl_idname = "mesh.quad_join"
     bl_label = "Quad Join"
     bl_options = {"REGISTER", "UNDO"}
@@ -125,7 +190,7 @@ UV seams, material borders or UV splits"""
     def draw(self, context):
         layout = self.layout
         layout.use_property_split = True
-        _draw_settings(layout, self)
+        _draw_settings(layout, self, context)
         if context.mode == "OBJECT":
             layout.separator()
             layout.prop(self, "result")
@@ -133,16 +198,22 @@ UV seams, material borders or UV splits"""
                 layout.prop(self, "hide_original")
 
     def execute(self, context):
-        settings = _make_settings(self)
+        settings = _make_settings(self, context)
         preview.clear()
         reports = []
+        errors = []
         if context.mode == "EDIT_MESH":
             for ob in _edit_targets(context):
                 bm = bmesh.from_edit_mesh(ob.data)
-                faces = [f for f in bm.faces if f.select]
-                if not faces:
+                faces = _scope(bm, settings, True)
+                if faces is not None and not faces:
                     continue
-                reports.append(core.join_tris(bm, faces, settings))
+                rep = core.run(bm, faces, settings)
+                if rep.get("error"):
+                    errors.append(rep["error"])
+                    continue
+                _select_only(bm, [bm.faces.get(vs) for vs, _n, _r in rep["_left_tris"]])
+                reports.append(rep)
                 bmesh.update_edit_mesh(ob.data, loop_triangles=True,
                                        destructive=True)
         else:
@@ -158,7 +229,7 @@ UV seams, material borders or UV splits"""
                 targets.append(tgt)
                 bm = bmesh.new()
                 bm.from_mesh(tgt.data)
-                reports.append(core.join_tris(bm, None, settings))
+                reports.append(core.run(bm, None, settings))
                 bm.to_mesh(tgt.data)
                 bm.free()
                 tgt.data.update()
@@ -170,10 +241,14 @@ UV seams, material borders or UV splits"""
                 context.view_layer.objects.active = targets[0]
 
         if not reports:
-            self.report({"WARNING"}, "Nothing to do: no mesh faces selected")
+            msg = errors[0] if errors else "Nothing to do: no mesh faces selected"
+            _set_report([msg])
+            self.report({"WARNING"}, msg)
             return {"CANCELLED"}
         rep = core.merge_reports(reports)
         lines = core.format_report(rep)
+        if context.mode == "EDIT_MESH":
+            lines.append("Remaining triangles are selected")
         _set_report(["Applied:"] + lines)
         self.report({"INFO"}, "; ".join(lines))
         return {"FINISHED"}
@@ -205,12 +280,12 @@ The mesh is not changed"""
 
     def draw(self, context):
         self.layout.use_property_split = True
-        _draw_settings(self.layout, self)
+        _draw_settings(self.layout, self, context)
 
     def execute(self, context):
-        settings = _make_settings(self)
+        settings = _make_settings(self, context)
         preview.clear()
-        reports = []
+        reports, errors = [], []
         edit = context.mode == "EDIT_MESH"
         targets = _edit_targets(context) if edit else _object_targets(context)
         for ob in targets:
@@ -218,16 +293,25 @@ The mesh is not changed"""
                 ob.update_from_editmode()
             bm = bmesh.new()
             bm.from_mesh(ob.data)
-            faces = [f for f in bm.faces if f.select] if edit else None
-            if edit and not faces:
+            faces = _scope(bm, settings, edit)
+            if faces is not None and not faces:
                 bm.free()
                 continue
-            p = core.plan(bm, faces, settings)
-            preview.collect(ob, bm, p)
-            reports.append(planned_report(bm, p))
+            edges0 = [(e.verts[0], e.verts[1]) for e in bm.edges]
+            rep = core.run(bm, faces, settings)   # on a throwaway copy
+            if rep.get("error"):
+                errors.append(rep["error"])
+                bm.free()
+                continue
+            kept = {frozenset(e.verts) for e in bm.edges}
+            removed = [p for p in edges0 if frozenset(p) not in kept]
+            preview.collect(ob, removed, rep["_left_tris"])
+            reports.append(rep)
             bm.free()
         if not reports:
-            self.report({"WARNING"}, "Nothing to preview")
+            msg = errors[0] if errors else "Nothing to preview"
+            _set_report([msg])
+            self.report({"WARNING"}, msg)
             return {"CANCELLED"}
         preview.show()
         rep = core.merge_reports(reports)
@@ -235,17 +319,6 @@ The mesh is not changed"""
         _set_report(["Preview (not applied):"] + lines)
         self.report({"INFO"}, "Preview: " + "; ".join(lines))
         return {"FINISHED"}
-
-
-def planned_report(bm, the_plan):
-    before = core.face_counts(bm.faces)
-    n = len(the_plan.pairs)
-    after = dict(before)
-    after["tris"] -= 2 * n
-    after["quads"] += n
-    return {"before": before, "after": after, "joined": n,
-            "left": core.summarize_left(the_plan),
-            "tris_in_scope": the_plan.tris_in_scope}
 
 
 class MESH_OT_quad_join_preview_clear(bpy.types.Operator):
