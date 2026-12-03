@@ -51,6 +51,13 @@ def _settings_props():
                         "of the diagonals changes; pairs there are chosen "
                         "by shape, not by lines",
             default=False),
+        "doubt": BoolProperty(
+            name="Skip Doubtful",
+            description="Grid Lines: cells at the edge of the grown area "
+                        "whose lines disagree with a neighbouring quad are "
+                        "not joined; their triangles stay and are shown as "
+                        "doubtful",
+            default=True),
         "fill": BoolProperty(
             name="Fill Remaining",
             description="Grid Lines: join the triangles left after growing "
@@ -137,6 +144,15 @@ def _set_report(lines):
     preview._redraw()
 
 
+def _preview_gone():
+    """The overlay removed itself (selection changed): drop its report."""
+    if LAST_REPORT and LAST_REPORT[0].startswith("Preview"):
+        LAST_REPORT[:] = []
+
+
+preview.on_auto_clear = _preview_gone
+
+
 def _scope(bm, settings, edit):
     """Faces the join may change. Object Mode: everything. Edit Mode:
     Grid Lines works on the connected pieces of mesh that hold the selected
@@ -157,6 +173,7 @@ def _draw_settings(layout, data, context):
         if context.mode != "EDIT_MESH":
             col.prop(data, "shape_guard")
             col.prop(data, "anchors")
+        col.prop(data, "doubt")
         col.prop(data, "fill")
     else:
         col.prop(data, "angle_limit")
@@ -274,11 +291,11 @@ material borders or UV splits"""
             self.report({"WARNING"}, msg)
             return {"CANCELLED"}
         rep = core.merge_reports(reports)
-        lines = core.format_report(rep)
-        if context.mode == "EDIT_MESH":
-            lines.append("Remaining triangles are selected")
-        _set_report(["Applied:"] + lines)
-        self.report({"INFO"}, "; ".join(lines))
+        lines = core.format_summary(rep)
+        if context.mode == "EDIT_MESH" and sum(rep["left"].values()):
+            lines[-1] += ", selected"
+        _set_report(lines)
+        self.report({"INFO"}, "Quad Join: " + "; ".join(lines))
         return {"FINISHED"}
 
 
@@ -343,9 +360,10 @@ The mesh is not changed"""
             return {"CANCELLED"}
         preview.show()
         rep = core.merge_reports(reports)
-        lines = core.format_report(rep)
-        _set_report(["Preview (not applied):"] + lines)
-        self.report({"INFO"}, "Preview: " + "; ".join(lines))
+        lines = core.format_summary(rep)
+        lines[0] = "Preview: " + lines[0]
+        _set_report(lines)
+        self.report({"INFO"}, "; ".join(lines))
         return {"FINISHED"}
 
 
@@ -386,6 +404,8 @@ HELP_SECTIONS = (
         "Shape Guard, Shape Anchors (Object Mode, off by default): optional",
         "help for regular triangulations where growth switches to a lattice of",
         "diagonals. They pair by shape in places, so more triangles are left.",
+        "Skip Doubtful: a cell at the edge of the grown area whose sides do",
+        "not continue a neighbouring quad is not joined; its triangles stay.",
         "Fill Remaining: join the rest with Blender's Tris to Quads.",
     )),
     ("Method: Best Shape", (
@@ -396,8 +416,9 @@ HELP_SECTIONS = (
     ("Preview and report", (
         "Preview draws the plan without changing the mesh: green = edges to",
         "remove; triangles that stay: orange = protected edge, red = line does",
-        "not continue / limits, blue = border or no free neighbour.",
-        "The report lists triangles, quads, n-gons and poles before -> after.",
+        "not continue / doubtful cell / limits, blue = border or no free",
+        "neighbour. It disappears when the selection or the mode changes.",
+        "The report shows the new quads and the triangles left.",
         "After Join, F9 (Adjust Last Operation) changes the settings.",
     )),
 )

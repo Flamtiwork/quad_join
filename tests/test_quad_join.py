@@ -567,6 +567,54 @@ def test_lines_thin_row_strip_keeps_columns():
     assert grow.quad_is_convex(thin)
 
 
+def test_lines_doubtful_cells_are_left():
+    """Where two fronts with different lattices meet, the cells at the edge
+    whose lines disagree with a neighbouring quad are taken back: they stay
+    triangles and are reported as doubtful."""
+    def ico():
+        bm = bmesh.new()
+        bmesh.ops.create_icosphere(bm, subdivisions=4, radius=1.0)
+        bm.edges.ensure_lookup_table()
+        for e in bm.edges:
+            e.select_set(False)
+        bm.edges[100].select_set(True)      # manual seed
+        return bm
+    a = core.run(ico(), settings=L(doubt=False, seeds="SELECTED"))
+    bm = ico()
+    b = core.run(bm, settings=L(doubt=True, seeds="SELECTED"))
+    assert "doubt" not in a["left"], a["left"]
+    n = b["left"].get("doubt", 0)
+    assert n > 0 and n % 2 == 0, b["left"]
+    assert b["joined"] == a["joined"] - n // 2, (a["joined"], b["joined"])
+    assert b["after"]["ngons"] == 0
+    # nothing doubtful is left at the edge: a quad next to a triangle
+    # continues the sides of every quad neighbour within the line limit
+    grow = sys.modules[ADDON.__name__ + ".grow"]
+    lim = math.cos(core.Settings().line_angle) - 1e-6
+    for f in bm.faces:
+        if len(f.verts) != 4:
+            continue
+        if not any(len(g.verts) == 3 for e in f.edges for g in e.link_faces):
+            continue
+        cell = tuple(f.verts)
+        for i in range(4):
+            a_, b_ = cell[i], cell[(i + 1) % 4]
+            e = grow._edge_between(a_, b_)
+            for g in e.link_faces:
+                if g is f or len(g.verts) != 4:
+                    continue
+                o = tuple(g.verts)
+                ia, ib = o.index(a_), o.index(b_)
+                oa = o[ia - 1] if o[ia - 1] is not b_ else o[(ia + 1) % 4]
+                ob = o[ib - 1] if o[ib - 1] is not a_ else o[(ib + 1) % 4]
+                assert grow._straightness(oa, a_, cell[i - 1]) >= lim
+                assert grow._straightness(ob, b_, cell[(i + 2) % 4]) >= lim
+    bm.free()
+    # Fill Remaining does not join the doubtful triangles
+    c = core.run(ico(), settings=L(doubt=True, fill=True, seeds="SELECTED"))
+    assert c["left"].get("doubt", 0) == n, c["left"]
+
+
 def test_lines_scope_subset():
     verts, tris, truth = wavy_grid(n=8)
     bm = bm_from(verts, tris)
@@ -629,7 +677,8 @@ def test_operator_copy_and_replace():
     assert tuple(copy.location) == (1, 2, 3)
     assert [m.name for m in copy.data.materials] == ["A", "B"]
     assert copy.select_get() and not ob.select_get()
-    assert any("Triangles: 32 -> 6" in l for l in ADDON.operators.LAST_REPORT)
+    rep = ADDON.operators.LAST_REPORT
+    assert rep == ["Quads: +13", "Triangles left: 6"], rep   # short report
 
     copy.select_set(False)
     ob.select_set(True)
@@ -663,6 +712,18 @@ def test_operator_edit_mode_seed_piece_only():
     assert bpy.ops.mesh.quad_join_preview() == {"FINISHED"}
     assert ADDON.preview.is_active()
     assert any("Preview" in l for l in ADDON.operators.LAST_REPORT)
+    assert len(ADDON.operators.LAST_REPORT) == 2, ADDON.operators.LAST_REPORT
+    # the overlay goes away by itself when the selection changes
+    assert not ADDON.preview.check(bpy.context)
+    bpy.ops.mesh.select_all(action="DESELECT")
+    assert ADDON.preview.check(bpy.context)
+    assert not ADDON.preview.is_active()
+    assert ADDON.operators.LAST_REPORT == []
+    bpy.ops.object.mode_set(mode="OBJECT")
+    next(p for p in ob.data.polygons if p.center.x < 0).select = True
+    bpy.ops.object.mode_set(mode="EDIT")
+    assert bpy.ops.mesh.quad_join_preview() == {"FINISHED"}
+    assert ADDON.preview.is_active()
     assert bpy.ops.mesh.quad_join() == {"FINISHED"}
     assert not ADDON.preview.is_active()
     bpy.ops.object.mode_set(mode="OBJECT")

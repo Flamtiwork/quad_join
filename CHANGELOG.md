@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.2.3
+
+- Grid Lines: doubtful cells are no longer joined (*Skip Doubtful*, on by
+  default). A cell is accepted through one side only; after growing, every
+  cell that borders a leftover triangle is checked against all its quad
+  neighbours, and if their sides do not continue each other within *Max
+  Line Bend* (two fronts with different lattices met, or the front ran into
+  a fan) the cell is taken back. Its triangles stay, are reported as
+  `doubt` and are not touched by *Fill Remaining*. Cells inside the grid,
+  including those around a real pole, are not affected.
+- Preview removes itself when the selection or the mode changes.
+- The panel report is two lines (new quads, triangles left); the colour
+  legend moved to the help popup (**?**).
+
 ## 1.2.2
 
 - Grid Lines: fixed broken grids in strips of very thin cells (aspect

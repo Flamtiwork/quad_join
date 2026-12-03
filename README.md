@@ -29,6 +29,9 @@ mesh:
    is left alone even when that other choice is no longer available.
 5. Where a line does not continue clearly (rows converge, a fan, a crease,
    the end of a row) growing stops and the triangles are left for you.
+   Doubtful cells are taken back too (*Skip Doubtful*): a cell at the edge of
+   the grown area whose sides do not continue the sides of a neighbouring
+   quad within the limit stays two triangles.
    Optionally *Fill Remaining* joins them with Blender's Tris to Quads.
 
 Two optional safeguards (Object Mode, **off by default**) can help on regular
@@ -56,8 +59,10 @@ Fast and complete, but it does not look at the neighbours' lines.
   the fill step. Each protection can be turned off.
 - **Preview**: a viewport overlay shows the edges that will be removed
   (green) and the triangles that will stay, colored by reason: orange =
-  protected edge, red = the grid line does not continue (or the angle / shape
-  limit), blue = mesh border or no free neighbour. The mesh is not changed.
+  protected edge, red = the grid line does not continue or the cell is
+  doubtful (or the angle / shape limit), blue = mesh border or no free
+  neighbour. The mesh is not changed. The overlay disappears when the
+  selection or the mode changes.
 - **Result in a copy**: in Object Mode the result goes to a new object
   `<name>_quads` (same transform, modifiers, materials and per-face
   materials). The original is left untouched. *Result: In Place* changes
@@ -70,10 +75,10 @@ Fast and complete, but it does not look at the neighbours' lines.
   which parts get detriangulated. After joining, the remaining triangles are
   selected. (Best Shape in Edit Mode works on the selected faces.)
 - **Help**: the **?** button in the panel header explains every setting.
-- **Report**: triangles before → after, quads, n-gons, poles (interior
-  vertices without exactly four edges), seeds, and how many triangles were
-  kept for each reason (sharp, seam, material, uv, lines, angle, shape,
-  paired, boundary). Shown in the sidebar and in the status bar.
+- **Report**: new quads and triangles left (and how many of them are
+  doubtful), in the sidebar and in the status bar. The full numbers
+  (n-gons, poles, seeds, triangles kept per reason) are available from
+  Python: `core.format_report(report)`.
 
 ## Install
 
@@ -95,6 +100,7 @@ Sidebar (`N`) → **Quad Join** tab, in Object Mode or Edit Mode.
 | Max Line Bend | Grid Lines | How much a grid line may bend at a vertex and still continue (default 35°). Lower is more accurate, higher grows further. |
 | Shape Guard | Grid Lines, Object Mode | Refuse a cell whose triangles make a quad this much squarer (max corner error) with another neighbour. Off (0) by default. |
 | Shape Anchors | Grid Lines, Object Mode | Join shape-confident pairs in every zone before growing. Off by default. |
+| Skip Doubtful | Grid Lines | Do not join cells at the edge of the grown area whose sides do not continue a neighbouring quad; their triangles stay. On by default. |
 | Fill Remaining | Grid Lines | Join the triangles left after growing with Blender's Tris to Quads (no angle limits, protected edges kept). More quads, but paired by shape. |
 | Max Angle | Best Shape | Largest bend between two triangles that may become one quad (default 40°). |
 | Max Shape Error | Best Shape | Largest deviation of any quad corner from 90° (default 40°). Concave quads are never made. |

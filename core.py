@@ -48,6 +48,7 @@ REASONS = (
     "seam",      # the edge is a UV seam
     "material",  # the edge is a material border
     "uv",        # UV coordinates are not continuous across the edge
+    "doubt",     # LINES: a doubtful cell, taken back after growing
     "lines",     # LINES: the grid line does not continue unambiguously
     "angle",     # the two triangles bend more than the angle limit
     "shape",     # the quad would be concave, degenerate or too skewed
@@ -58,7 +59,7 @@ REASONS = (
 _RANK = {r: i for i, r in enumerate(REASONS)}
 
 PROTECTED = frozenset(("uv", "material", "seam", "sharp"))
-GEOMETRY = frozenset(("angle", "shape", "lines"))
+GEOMETRY = frozenset(("angle", "shape", "lines", "doubt"))
 
 _UV_EPS = 1e-6
 # Re-pairing may make a quad at most this much worse (in score units, where
@@ -75,6 +76,7 @@ class Settings:
     line_angle: float = math.radians(35.0)    # max bend of a grid line
     shape_guard: float = 0.0                  # 0 = off, see grow.grow()
     anchors: bool = False                     # shape-confident pairs first
+    doubt: bool = True                        # take back doubtful cells
     fill: bool = False                        # join the rest with Blender
     # SHAPE
     angle_limit: float = math.radians(40.0)  # max bend between the two tris
@@ -348,10 +350,13 @@ def count_poles(faces):
     return sum(1 for v in verts if not v.is_boundary and len(v.link_edges) != 4)
 
 
-def classify_left(tris, scope, settings, uv_layers):
+def classify_left(tris, scope, settings, uv_layers, doubtful=()):
     """{triangle: reason} for triangles that stayed triangles."""
     out = {}
     for t in tris:
+        if t in doubtful:
+            out[t] = "doubt"
+            continue
         rs = []
         for e in t.edges:
             others = [g for g in e.link_faces if g is not t]
@@ -450,6 +455,7 @@ def run(bm, faces=None, settings=None):
     poles_before = count_poles(scope_faces)
     tris_in_scope = sum(1 for f in scope_faces if len(f.verts) == 3)
     joined = filled = n_seeds = 0
+    doubtful = []
 
     seed_f = seed_e = ()
     if settings.method != "SHAPE" and settings.seeds == "SELECTED":
@@ -475,14 +481,17 @@ def run(bm, faces=None, settings=None):
                 auto=(settings.seeds != "SELECTED"),
                 line_angle=settings.line_angle,
                 shape_guard=(settings.shape_guard or None),
-                anchors=settings.anchors)
+                anchors=settings.anchors,
+                doubt=settings.doubt, doubt_out=doubtful)
+            doubtful = set(doubtful)
             if diags:
                 bmesh.ops.dissolve_edges(bm, edges=diags, use_verts=False,
                                          use_face_split=False)
             joined = len(diags)
             if settings.fill:
                 bm.normal_update()
-                cand = [f for f in bm.faces if len(f.verts) == 3 and f[layer]]
+                cand = [f for f in bm.faces if len(f.verts) == 3 and f[layer]
+                        and f not in doubtful]
                 if cand:
                     n0 = len(bm.faces)
                     _blender_join(bm, cand, settings)
@@ -492,7 +501,8 @@ def run(bm, faces=None, settings=None):
         bm.faces.ensure_lookup_table()
         scope_after = [f for f in bm.faces if f[layer]]
         left_tris = [f for f in scope_after if len(f.verts) == 3]
-        left = classify_left(left_tris, set(scope_after), settings, uv_layers)
+        left = classify_left(left_tris, set(scope_after), settings, uv_layers,
+                             doubtful)
         poles_after = count_poles(scope_after)
         # by vertices: face references die when the layer is removed
         left_tris_out = [(tuple(f.verts), f.normal.copy(), r)
@@ -566,3 +576,13 @@ def format_report(rep):
         lines.append("Kept as triangles: " + ", ".join(
             "%s %d" % (k, v) for k, v in rep["left"].items()))
     return lines
+
+
+def format_summary(rep):
+    """The short report of the panel: two lines."""
+    left = sum(rep["left"].values())
+    line = "Triangles left: %d" % left
+    doubt = rep["left"].get("doubt", 0)
+    if doubt:
+        line += " (%d doubtful)" % doubt
+    return ["Quads: +%d" % rep["joined"], line]

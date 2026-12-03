@@ -118,13 +118,16 @@ def corner_error(cell):
 def grow(bm, can_remove, scope=None, seed_faces=(), seed_edges=(),
          auto=True, line_angle=math.radians(35.0),
          shape_guard=None, anchors=False,
-         anchor_margin=math.radians(20.0), anchor_max=math.radians(25.0)):
+         anchor_margin=math.radians(20.0), anchor_max=math.radians(25.0),
+         doubt=True, doubt_out=None):
     """Plan diagonals to remove by growing quads along grid lines.
 
     ``can_remove(edge)``: False for edges that must stay (protected).
     ``scope``: set of faces that may change (None = all).
     ``seed_faces`` / ``seed_edges``: user seeds (quads, triangles, edges
     between two triangles). ``auto``: add automatic seeds afterwards.
+    ``doubt``: after growing, take back the doubtful cells (see the end of
+    this function); their triangles are appended to ``doubt_out`` (a list).
     Returns ``(diagonals, n_seeds)``; ``bm`` is not modified.
     """
     cos_lim = math.cos(line_angle)
@@ -137,6 +140,7 @@ def grow(bm, can_remove, scope=None, seed_faces=(), seed_edges=(),
             return f in scope
     used = set()       # triangles already paired
     diags = []
+    cells = {}         # diagonal -> (cell, t1, t2)
     heap = []
     counter = [0]
 
@@ -241,6 +245,7 @@ def grow(bm, can_remove, scope=None, seed_faces=(), seed_edges=(),
         used.add(t1)
         used.add(t2)
         diags.append(de)
+        cells[de] = (cell, t1, t2)
         push_sides(cell)
 
     def drain():
@@ -335,4 +340,80 @@ def grow(bm, can_remove, scope=None, seed_faces=(), seed_edges=(),
             if seed_pair(e):
                 n_seeds += 1
                 drain()
+    if doubt and cells:
+        diags = _drop_doubtful(bm, cells, diags, used, in_scope, cos_lim,
+                               doubt_out)
     return diags, n_seeds
+
+
+def _drop_doubtful(bm, cells, diags, used, in_scope, cos_lim, doubt_out):
+    """Take back the doubtful cells at the edge of the grown area.
+
+    A cell is accepted through one side only. Afterwards every planned cell
+    that borders a triangle which stays a triangle is checked against all its
+    quad neighbours: if the sides of the cell and of a neighbour do not
+    continue each other within the line limit, the lines disagree there (two
+    fronts with different lattices met, or the front ran into a fan). Such a
+    cell is doubtful: it is not joined and its two triangles are left for a
+    human. Cells in the middle of the grid, including the ones around a real
+    pole, are not touched, because they do not border a leftover triangle.
+    """
+    by_edge = {}       # edge -> [cell, ...] of planned cells and existing quads
+
+    def sides(cell):
+        for i in range(4):
+            e = _edge_between(cell[i], cell[(i + 1) % 4])
+            if e is not None:
+                yield i, e
+
+    quads = {de: rec[0] for de, rec in cells.items()}
+    for cell in quads.values():
+        for _i, e in sides(cell):
+            by_edge.setdefault(e, []).append(cell)
+    for f in bm.faces:
+        if len(f.verts) == 4 and in_scope(f):
+            cell = tuple(f.verts)
+            for e in f.edges:
+                by_edge.setdefault(e, []).append(cell)
+
+    def is_doubtful(cell):
+        touches = False
+        worst = 1.0
+        for i, e in sides(cell):
+            a, b = cell[i], cell[(i + 1) % 4]
+            for f in e.link_faces:
+                if len(f.verts) == 3 and f not in used and in_scope(f):
+                    touches = True
+            for other in by_edge.get(e, ()):
+                if other is cell:
+                    continue
+                ia, ib = other.index(a), other.index(b)
+                oa = other[ia - 1] if other[ia - 1] is not b else other[(ia + 1) % 4]
+                ob = other[ib - 1] if other[ib - 1] is not a else other[(ib + 1) % 4]
+                worst = min(worst,
+                            _straightness(oa, a, cell[i - 1]),
+                            _straightness(ob, b, cell[(i + 2) % 4]))
+        return touches and worst < cos_lim
+
+    owner = {id(rec[0]): de for de, rec in cells.items()}
+    dropped = set()
+    todo = list(cells)
+    while todo:
+        de = todo.pop()
+        if de in dropped:
+            continue
+        cell, t1, t2 = cells[de]
+        if not is_doubtful(cell):
+            continue
+        dropped.add(de)
+        used.discard(t1)
+        used.discard(t2)
+        if doubt_out is not None:
+            doubt_out.extend((t1, t2))
+        near = set()
+        for _i, e in sides(cell):
+            by_edge[e] = [c for c in by_edge[e] if c is not cell]
+            near.update(id(c) for c in by_edge[e])
+        # neighbours now border a leftover triangle: check them
+        todo.extend(owner[i] for i in near if i in owner)
+    return [d for d in diags if d not in dropped]

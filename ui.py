@@ -66,12 +66,6 @@ class VIEW3D_PT_quad_join(bpy.types.Panel):
             box = layout.box()
             for line in operators.LAST_REPORT:
                 box.label(text=line)
-        if preview.is_active():
-            box = layout.box()
-            box.label(text="Green: edges to remove")
-            box.label(text="Orange: kept by sharp/seam/material/UV")
-            box.label(text="Red: line does not continue / angle / shape")
-            box.label(text="Blue: mesh border or no free neighbour")
 
 
 def _menu_edit(self, context):

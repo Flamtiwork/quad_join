@@ -5,10 +5,11 @@ Green lines: edges that will be removed.
 Triangles that stay: orange = protected (sharp / seam / material / UV),
 red = the grid line does not continue, or the angle / shape limit,
 blue = mesh border or no free neighbour triangle.
-The overlay is a snapshot in world space; it is cleared on file load and
-after applying the join.
+The overlay is a snapshot in world space; it is cleared on file load, after
+applying the join, and by itself as soon as the selection or the mode changes.
 """
 
+import bmesh
 import bpy
 import gpu
 from gpu_extras.batch import batch_for_shader
@@ -25,7 +26,12 @@ _state = {
     "lines": [],                       # [co, co, ...] pairs
     "tris": {"protected": [], "geometry": [], "other": []},
     "batches": None,
+    "sig": None,                       # selection the snapshot was made for
+    "pending": False,
 }
+
+# called after the overlay removed itself (the panel drops its report)
+on_auto_clear = None
 
 
 def is_active():
@@ -67,7 +73,55 @@ def collect(obj, removed, left):
     _state["batches"] = None
 
 
+def signature(context):
+    """Cheap fingerprint of the mode and the selection. The overlay is only
+    valid for the selection it was made for."""
+    mode = context.mode
+    if mode == "EDIT_MESH":
+        objs = getattr(context, "objects_in_mode_unique_data", None) or (
+            context.edit_object,)
+        out = [mode]
+        for o in objs:
+            if o is None or o.type != "MESH":
+                continue
+            me = o.data
+            active = -1
+            try:
+                el = bmesh.from_edit_mesh(me).select_history.active
+                if el is not None:
+                    active = el.index
+            except Exception:
+                pass
+            out.append((o.name, me.total_vert_sel, me.total_edge_sel,
+                        me.total_face_sel, active))
+        return tuple(out)
+    return (mode, tuple(sorted(o.name for o in context.selected_objects)))
+
+
+def check(context):
+    """Remove the overlay if the selection or the mode changed since it was
+    made. Returns True if it was removed."""
+    if not is_active() or _state["sig"] is None:
+        return False
+    if signature(context) == _state["sig"]:
+        return False
+    clear()
+    if on_auto_clear is not None:
+        on_auto_clear()
+    return True
+
+
+def _check_timer():
+    _state["pending"] = False
+    try:
+        check(bpy.context)
+    except Exception:
+        clear()
+    return None
+
+
 def clear():
+    _state["sig"] = None
     _state["lines"] = []
     _state["tris"] = {"protected": [], "geometry": [], "other": []}
     _state["batches"] = None
@@ -78,6 +132,10 @@ def clear():
 
 
 def show():
+    try:
+        _state["sig"] = signature(bpy.context)
+    except Exception:
+        _state["sig"] = None
     if _state["handle"] is None:
         _state["handle"] = bpy.types.SpaceView3D.draw_handler_add(
             _draw, (), "WINDOW", "POST_VIEW")
@@ -111,6 +169,18 @@ def _build():
 
 
 def _draw():
+    # the selection changed: the snapshot is stale, remove it (not from
+    # inside the draw callback, so through a timer)
+    try:
+        stale = (_state["sig"] is not None
+                 and signature(bpy.context) != _state["sig"])
+    except Exception:
+        stale = False
+    if stale:
+        if not _state["pending"]:
+            _state["pending"] = True
+            bpy.app.timers.register(_check_timer, first_interval=0.0)
+        return
     try:
         if _state["batches"] is None:
             _build()
