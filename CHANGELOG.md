@@ -8,6 +8,10 @@
   ~180 degree corner, which then spread along the strip and shifted the
   columns. Cells with a corner flatter than 165 or sharper than 15 degrees
   are now refused. The result no longer depends on where the seed is.
+- Grid Lines: a cell is also refused when its other diagonal choice would
+  run just as straight but is unavailable (its second triangle is already
+  taken or the cell is degenerate). Before, the remaining option won by
+  default and could shift the grid by one cell.
 
 ## 1.2.1
 

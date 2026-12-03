@@ -24,7 +24,9 @@ mesh:
    in different directions and still come out right.
 4. Cells with the straightest continuation go first. A cell must be properly
    convex: no corner flatter than 165° or sharper than 15° (this keeps
-   growth from pairing slivers in strips of very thin cells).
+   growth from pairing slivers in strips of very thin cells). If the other
+   diagonal of the cell would continue the lines just as straight, the cell
+   is left alone even when that other choice is no longer available.
 5. Where a line does not continue clearly (rows converge, a fan, a crease,
    the end of a row) growing stops and the triangles are left for you.
    Optionally *Fill Remaining* joins them with Blender's Tris to Quads.

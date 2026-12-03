@@ -22,6 +22,7 @@ import math
 AUTO_SEED_MIN_SCORE = 0.75   # how rectangular an automatic seed must be
 AMBIGUITY_MARGIN = 0.05      # best option must beat the second by this much
 MIN_CORNER = math.radians(15.0)   # see quad_is_convex()
+RIVALS = True                     # see options() in grow()
 
 
 def quad_is_convex(vs):
@@ -158,24 +159,35 @@ def grow(bm, can_remove, scope=None, seed_faces=(), seed_edges=(),
         j = quad.index(b)
         pb = quad[j - 1] if quad[j - 1] is not a else quad[(j + 1) % 4]
         out = []
+        rivals = []   # scores of options that cannot be taken
         # diagonal c-dv; at vertex ``keep`` the side keep-c continues a line
         for dv, keep in ((b, a), (a, b)):
             de = _edge_between(c, dv)
             if de is None or not can_remove(de):
                 continue
             t2 = next((f for f in de.link_faces if f is not t1), None)
-            if not free_tri(t2):
+            if t2 is None or len(t2.verts) != 3:
                 continue
             d = _other_vert(t2, c, dv)
             if keep is a:
                 cell, sa, sb = (a, c, d, b), c, d
             else:
                 cell, sa, sb = (a, d, c, b), d, c
-            if len(set(cell)) < 4 or not quad_is_convex(cell):
+            if len(set(cell)) < 4:
                 continue
             score = min(_straightness(pa, a, sa), _straightness(pb, b, sb))
+            if not free_tri(t2) or not quad_is_convex(cell):
+                # Not available (its second triangle is taken, or the cell
+                # is degenerate), but its lines may run just as straight.
+                # Then the lines do not decide this cell: the remaining
+                # option must not win merely because the rival is gone.
+                if RIVALS:
+                    rivals.append(score)
+                continue
             out.append((score, cell, t1, t2, de))
         out.sort(key=lambda o: -o[0])
+        if out and rivals and out[0][0] - max(rivals) < AMBIGUITY_MARGIN:
+            return []
         return out
 
     def best_pair_error(t, other_than):
