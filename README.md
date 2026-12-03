@@ -12,8 +12,8 @@ the diagonals. Edges you care about stay exactly where they are: sharp edges
 **Grid Lines** (default). Quads grow from a seed along the grid lines of the
 mesh:
 
-1. A seed is an almost rectangular pair of triangles in a calm area (found
-   automatically), or what you select in Edit Mode: a quad, a triangle or an
+1. Seeds: in Object Mode the most rectangular pairs in calm areas (found
+   automatically); in Edit Mode your selection: a quad, a triangle or an
    edge between two triangles.
 2. The sides of finished quads are extended through their corner vertices.
    An edge that continues such a side straight on is a *grid line* and is
@@ -26,6 +26,17 @@ mesh:
 5. Where a line does not continue clearly (rows converge, a fan, a crease,
    the end of a row) growing stops and the triangles are left for you.
    Optionally *Fill Remaining* joins them with Blender's Tris to Quads.
+
+Two safeguards keep growth on the real grid in regular triangulations,
+where every vertex has six edges and the diagonals form straight lines too
+(so lines alone cannot tell the real grid from a lattice of diagonals):
+
+- **Anchors**: before growing, pairs that are clearly each other's best
+  partner by shape are joined in every zone, so a front cannot carry a
+  wrong lattice across a change of diagonal direction.
+- **Shape Guard**: a cell is not taken if its triangles make a clearly
+  squarer quad with another neighbour; the front stops there instead of
+  switching to the diagonal lattice.
 
 **Best Shape**. Each pair of triangles is scored by the quad it would make
 (flat and square is best) and pairs are joined best first, like Blender's
@@ -43,10 +54,16 @@ Fast and complete, but it does not look at the neighbours' lines.
   limit), blue = mesh border or no free neighbour. The mesh is not changed.
 - **Result in a copy**: in Object Mode the result goes to a new object
   `<name>_quads` (same transform, modifiers, materials and per-face
-  materials). The original is left untouched. *Join in Place* is available.
-- **Edit Mode**: automatic seeds work inside the selected faces; *From
-  Selection* grows from the selected elements over the whole connected mesh.
-  After joining, the remaining triangles are selected.
+  materials). The original is left untouched. *Result: In Place* changes
+  the selected objects instead.
+- **Object Mode = automatic**: the whole selected objects, seeds found
+  automatically.
+- **Edit Mode = manual seed**: select a quad, a triangle or an edge between
+  two triangles. Only the connected piece of mesh that holds the seed is
+  changed, the other pieces of the object stay as they are, so you choose
+  which parts get detriangulated. After joining, the remaining triangles are
+  selected. (Best Shape in Edit Mode works on the selected faces.)
+- **Help**: the **?** button in the panel header explains every setting.
 - **Report**: triangles before → after, quads, n-gons, poles (interior
   vertices without exactly four edges), seeds, and how many triangles were
   kept for each reason (sharp, seam, material, uv, lines, angle, shape,
@@ -69,21 +86,23 @@ Sidebar (`N`) → **Quad Join** tab, in Object Mode or Edit Mode.
 | Setting | Method | Meaning |
 |---|---|---|
 | Method | | Grid Lines or Best Shape. |
-| Seeds | Grid Lines, Edit Mode | *Automatic*: most rectangular pairs, inside the selected faces. *From Selection*: grow from the selected quads, triangles or edges over the whole connected mesh. |
 | Max Line Bend | Grid Lines | How much a grid line may bend at a vertex and still continue (default 35°). Lower is more accurate, higher grows further. |
+| Shape Guard | Grid Lines | Refuse a cell whose triangles make a quad this much squarer (max corner error) with another neighbour (default 15°, 0 = off). |
 | Fill Remaining | Grid Lines | Join the triangles left after growing with Blender's Tris to Quads (no angle limits, protected edges kept). More quads, but paired by shape. |
 | Max Angle | Best Shape | Largest bend between two triangles that may become one quad (default 40°). |
 | Max Shape Error | Best Shape | Largest deviation of any quad corner from 90° (default 40°). Concave quads are never made. |
 | Maximize Quads | Best Shape | Re-pair neighbours after the first pass to leave fewer triangles. |
 | Keep Sharp Edges / UV Seams / Material Borders / UV Splits | both | Edges that are never removed. |
+| Result | Object Mode | *New Object* (`<name>_quads`, default) or *In Place*; *Hide Original* for the copy. |
 
 Buttons:
 
+- **Join** – one button for both methods and both modes: the method is
+  chosen in *Method*; in Object Mode it works on the selected objects and
+  writes to *Result*, in Edit Mode on the selected faces. After running, the
+  settings can be changed in the *Adjust Last Operation* panel (`F9`).
 - **Preview** – draw the overlay and the expected numbers. The overlay is a
   snapshot: press Preview again after editing the mesh, or ✕ to hide it.
-- **Join to New Object** / **Join in Place** (Object Mode), **Join Selected
-  Faces** (Edit Mode). After running, the settings can be changed in the
-  *Adjust Last Operation* panel (`F9`).
 
 The operators are also in *Edit Mode → Face* menu and the *Object* menu:
 `mesh.quad_join`, `mesh.quad_join_preview`, `mesh.quad_join_preview_clear`.

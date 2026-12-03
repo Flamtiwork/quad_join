@@ -12,6 +12,7 @@ import math
 import os
 import sys
 import traceback
+import types
 
 import bmesh
 import bpy
@@ -428,6 +429,91 @@ def test_lines_fill_joins_more():
     assert a["joined"] >= 24 * 14 * 0.9, a
 
 
+def _truth_after_triangulate(bm, method):
+    bm.verts.index_update()
+    truth = {frozenset(v.index for v in f.verts) for f in bm.faces}
+    bmesh.ops.triangulate(bm, faces=bm.faces[:], quad_method=method)
+    bm.verts.index_update()
+    return truth
+
+
+def test_lines_lattice_transitions():
+    """Meshes where the grid turns: a quad sphere (3-edge poles), a strip
+    bent by 90 degrees, a polar fan around a corner."""
+    def quadsphere():
+        bm = bmesh.new()
+        bmesh.ops.create_cube(bm, size=2)
+        bmesh.ops.subdivide_edges(bm, edges=bm.edges[:], cuts=8,
+                                  use_grid_fill=True)
+        for v in bm.verts:
+            v.co = v.co.normalized()
+        return bm
+
+    def bent():
+        bm = bmesh.new()
+        rows = []
+        for j in range(9):
+            row = []
+            for i in range(31):
+                s = i / 30 * 1.6
+                r = 0.05
+                if s < 0.8:
+                    p = (s, 0.0)
+                elif s < 0.8 + math.pi / 2 * r:
+                    a = (s - 0.8) / r
+                    p = (0.8 + r * math.sin(a), r * (1 - math.cos(a)))
+                else:
+                    p = (0.8 + r, r + s - 0.8 - math.pi / 2 * r)
+                row.append(bm.verts.new((p[0], j / 8 * 0.3, p[1])))
+            rows.append(row)
+        for j in range(8):
+            for i in range(30):
+                bm.faces.new((rows[j][i], rows[j][i + 1],
+                              rows[j + 1][i + 1], rows[j + 1][i]))
+        return bm
+
+    def fan():
+        bm = bmesh.new()
+        rows = []
+        for j in range(11):
+            r = 0.2 + j * 0.08
+            rows.append([bm.verts.new((r * math.cos(i / 24 * math.pi / 2),
+                                       r * math.sin(i / 24 * math.pi / 2),
+                                       0.05 * math.sin(i / 8)))
+                         for i in range(25)])
+        for j in range(10):
+            for i in range(24):
+                bm.faces.new((rows[j][i], rows[j][i + 1],
+                              rows[j + 1][i + 1], rows[j + 1][i]))
+        return bm
+
+    for name, make in (("quadsphere", quadsphere), ("bent", bent),
+                       ("fan", fan)):
+        for method in ("FIXED", "BEAUTY"):
+            bm = make()
+            truth = _truth_after_triangulate(bm, method)
+            core.run(bm, settings=L())
+            got = quads_of(bm)
+            rec = len(got & truth) / len(truth)
+            assert rec >= 0.98 and got <= truth, (name, method, rec)
+
+
+def test_corner_error_and_guard_settings():
+    grow = sys.modules[ADDON.__name__ + ".grow"]
+    bm = bmesh.new()
+    sq = [bm.verts.new(c) for c in ((0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0))]
+    rh = [bm.verts.new(c) for c in ((0, 0, 0), (1, 0, 0), (2, 1, 0), (1, 1, 0))]
+    assert grow.corner_error(sq) < 1e-6
+    assert abs(math.degrees(grow.corner_error(rh)) - 45) < 1e-4
+    s = core.Settings()
+    assert s.shape_guard > 0 and s.anchors
+    # guard and anchors off still runs (the 1.1 behaviour)
+    verts, tris, truth = wavy_grid()
+    bm = bm_from(verts, tris)
+    core.run(bm, settings=L(shape_guard=0.0, anchors=False))
+    assert len(quads_of(bm) & truth) / len(truth) >= 0.98
+
+
 def test_lines_scope_subset():
     verts, tris, truth = wavy_grid(n=8)
     bm = bm_from(verts, tris)
@@ -500,15 +586,26 @@ def test_operator_copy_and_replace():
     assert sum(1 for e in ob.data.edges if e.use_edge_sharp) == 3
 
 
-def test_operator_edit_mode_selection():
+def test_operator_edit_mode_seed_piece_only():
+    """Edit Mode, Grid Lines: only the piece of mesh holding the seed."""
     _reset_scene()
-    ob = _new_object("EditPart", grid_bm(4))
+    bm = grid_bm(4)
+    other = grid_bm(4)
+    bmesh.ops.translate(other, verts=other.verts[:], vec=(5.0, 0.0, 0.0))
+    me_tmp = bpy.data.meshes.new("tmp")
+    other.to_mesh(me_tmp)
+    other.free()
+    bm.from_mesh(me_tmp)   # second, separate piece in the same mesh
+    bpy.data.meshes.remove(me_tmp)
+    ob = _new_object("TwoPieces", bm)
     for o in bpy.context.scene.objects:
         o.select_set(False)
     ob.select_set(True)
     bpy.context.view_layer.objects.active = ob
     for p in ob.data.polygons:
-        p.select = p.center.x < 0
+        p.select = False
+    seed = next(p for p in ob.data.polygons if p.center.x < 0)
+    seed.select = True                  # one triangle in the first piece
     bpy.ops.object.mode_set(mode="EDIT")
     assert bpy.ops.mesh.quad_join_preview() == {"FINISHED"}
     assert ADDON.preview.is_active()
@@ -516,8 +613,23 @@ def test_operator_edit_mode_selection():
     assert bpy.ops.mesh.quad_join() == {"FINISHED"}
     assert not ADDON.preview.is_active()
     bpy.ops.object.mode_set(mode="OBJECT")
-    assert _counts(ob.data) == {3: 16, 4: 8}, _counts(ob.data)
-    assert not any(p.select for p in ob.data.polygons)  # no triangles left in scope
+    first = [p for p in ob.data.polygons if p.center.x < 2]
+    second = [p for p in ob.data.polygons if p.center.x > 2]
+    assert all(p.loop_total == 4 for p in first) and len(first) == 16
+    assert all(p.loop_total == 3 for p in second) and len(second) == 32
+
+
+def test_operator_object_mode_is_automatic():
+    _reset_scene()
+    ob = _new_object("Auto", grid_bm(4))
+    for o in bpy.context.scene.objects:
+        o.select_set(False)
+    ob.select_set(True)
+    bpy.context.view_layer.objects.active = ob
+    for p in ob.data.polygons:
+        p.select = False                # selection does not matter here
+    assert bpy.ops.mesh.quad_join(result="REPLACE") == {"FINISHED"}
+    assert _counts(ob.data) == {3: 0, 4: 16}, _counts(ob.data)
 
 
 def test_operator_preview_object_mode():
@@ -547,9 +659,9 @@ def test_operator_lines_edit_mode_seed():
     for p in me.polygons:
         p.select = p.index == len(tris) // 2
     bpy.ops.object.mode_set(mode="EDIT")
-    assert bpy.ops.mesh.quad_join_preview(seeds="SELECTED") == {"FINISHED"}
+    assert bpy.ops.mesh.quad_join_preview() == {"FINISHED"}
     n_lines = len(ADDON.preview._state["lines"])
-    assert bpy.ops.mesh.quad_join(seeds="SELECTED") == {"FINISHED"}
+    assert bpy.ops.mesh.quad_join() == {"FINISHED"}
     bpy.ops.object.mode_set(mode="OBJECT")
     got = {frozenset(p.vertices) for p in me.polygons if p.loop_total == 4}
     assert len(got & truth) / len(truth) >= 0.95 and got <= truth
@@ -566,8 +678,53 @@ def test_operator_lines_no_seed_cancels():
     for p in ob.data.polygons:
         p.select = False
     bpy.ops.object.mode_set(mode="EDIT")
-    assert bpy.ops.mesh.quad_join(seeds="SELECTED") == {"CANCELLED"}
+    assert bpy.ops.mesh.quad_join() == {"CANCELLED"}
     assert "No seed" in ADDON.operators.LAST_REPORT[0]
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+
+class _FakeLayout:
+    """Records operator buttons drawn by the panel."""
+    def __init__(self, log):
+        self.log = log
+        self.use_property_split = False
+        self.use_property_decorate = False
+        self.scale_y = 1.0
+
+    def __getattr__(self, name):
+        if name in ("row", "column", "box"):
+            return lambda *a, **k: _FakeLayout(self.log)
+        if name == "operator":
+            def op(idname, **k):
+                self.log.append((idname, k.get("text")))
+                return types.SimpleNamespace()
+            return op
+        return lambda *a, **k: None
+
+
+def test_panel_has_one_join_button():
+    ui = sys.modules[ADDON.__name__ + ".ui"]
+    _reset_scene()
+    ob = _new_object("PanelObj", grid_bm(2))
+    ob.select_set(True)
+    bpy.context.view_layer.objects.active = ob
+    for mode in ("OBJECT", "EDIT"):
+        if mode == "EDIT":
+            bpy.ops.object.mode_set(mode="EDIT")
+        log = []
+        panel = types.SimpleNamespace(layout=_FakeLayout(log))
+        ui.VIEW3D_PT_quad_join.draw(panel, bpy.context)
+        joins = [x for x in log if x[0] == "mesh.quad_join"]
+        assert len(joins) == 1 and joins[0][1] == "Join", (mode, log)
+        assert any(x[0] == "mesh.quad_join_preview" for x in log)
+        head = []
+        ui.VIEW3D_PT_quad_join.draw_header_preset(
+            types.SimpleNamespace(layout=_FakeLayout(head)), bpy.context)
+        assert head and head[0][0] == "mesh.quad_join_help", head
+    help_op = sys.modules[ADDON.__name__ + ".operators"].MESH_OT_quad_join_help
+    log = []
+    help_op.draw(types.SimpleNamespace(layout=_FakeLayout(log)), bpy.context)
+    assert hasattr(bpy.ops.mesh, "quad_join_help")
     bpy.ops.object.mode_set(mode="OBJECT")
 
 

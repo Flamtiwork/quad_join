@@ -88,8 +88,22 @@ def seed_score(edge, can_remove):
     return 1.0 - dev / 360.0 - bend / math.pi
 
 
+def corner_error(cell):
+    """Largest deviation of a quad corner from 90 degrees (radians)."""
+    worst = 0.0
+    for i in range(4):
+        u = cell[i - 1].co - cell[i].co
+        w = cell[(i + 1) % 4].co - cell[i].co
+        if u.length_squared < 1e-24 or w.length_squared < 1e-24:
+            return math.pi
+        worst = max(worst, abs(u.angle(w) - math.pi / 2))
+    return worst
+
+
 def grow(bm, can_remove, scope=None, seed_faces=(), seed_edges=(),
-         auto=True, line_angle=math.radians(35.0)):
+         auto=True, line_angle=math.radians(35.0),
+         shape_guard=math.radians(15.0), anchors=True,
+         anchor_margin=math.radians(20.0), anchor_max=math.radians(25.0)):
     """Plan diagonals to remove by growing quads along grid lines.
 
     ``can_remove(edge)``: False for edges that must stay (protected).
@@ -99,6 +113,7 @@ def grow(bm, can_remove, scope=None, seed_faces=(), seed_edges=(),
     Returns ``(diagonals, n_seeds)``; ``bm`` is not modified.
     """
     cos_lim = math.cos(line_angle)
+    bm.faces.index_update()
     if scope is None:
         def in_scope(_f):
             return True
@@ -149,13 +164,44 @@ def grow(bm, can_remove, scope=None, seed_faces=(), seed_edges=(),
         out.sort(key=lambda o: -o[0])
         return out
 
+    def best_pair_error(t, other_than):
+        """Corner error of the best quad ``t`` could make with any free
+        neighbour except ``other_than`` (pi if none)."""
+        best_err = math.pi
+        for e in t.edges:
+            if len(e.link_faces) != 2 or not can_remove(e):
+                continue
+            g = e.link_faces[0] if e.link_faces[1] is t else e.link_faces[1]
+            if g is other_than or not free_tri(g):
+                continue
+            a, b = e.verts
+            c = _other_vert(t, a, b)
+            d = _other_vert(g, a, b)
+            cell = (c, a, d, b)
+            if c is None or d is None or c is d or not quad_is_convex(cell):
+                continue
+            best_err = min(best_err, corner_error(cell))
+        return best_err
+
     def best(quad, a, b):
         op = options(quad, a, b)
         if not op or op[0][0] < cos_lim:
             return None
         if len(op) > 1 and op[0][0] - op[1][0] < AMBIGUITY_MARGIN:
             return None
-        return op[0]
+        top = op[0]
+        if shape_guard is not None:
+            # Shape guard: where all edge families run straight (regular
+            # triangulations), the lines alone cannot tell the real grid from
+            # a lattice of diagonals. Refuse the cell if either triangle makes
+            # a clearly squarer quad with another neighbour; the front stops
+            # there and that area gets its own seed.
+            _s, cell, t1, t2, _de = top
+            err = corner_error(cell)
+            alt = min(best_pair_error(t1, t2), best_pair_error(t2, t1))
+            if err > alt + shape_guard:
+                return None
+        return top
 
     def push_sides(quad):
         for i in range(4):
@@ -210,6 +256,47 @@ def grow(bm, can_remove, scope=None, seed_faces=(), seed_edges=(),
         if seed_pair(e):
             n_seeds += 1
             drain()
+    if anchors:
+        # Anchors: pairs that are clearly each other's best partner by shape
+        # (square-ish quad, and a clear margin over every other pairing of
+        # both triangles). Taken in every zone before growing, so fronts
+        # cannot carry a wrong lattice across a change of diagonal direction.
+        bests = {}
+        for f in bm.faces:
+            if not free_tri(f):
+                continue
+            errs = []
+            for e in f.edges:
+                if len(e.link_faces) != 2 or not can_remove(e):
+                    continue
+                g = e.link_faces[0] if e.link_faces[1] is f else e.link_faces[1]
+                if not free_tri(g):
+                    continue
+                a, b = e.verts
+                c = _other_vert(f, a, b)
+                d = _other_vert(g, a, b)
+                cell = (c, a, d, b)
+                if c is None or d is None or c is d or not quad_is_convex(cell):
+                    continue
+                errs.append((corner_error(cell), e))
+            errs.sort(key=lambda t: (t[0], t[1].index))
+            if errs:
+                second = errs[1][0] if len(errs) > 1 else math.pi
+                bests[f] = (errs[0][1], errs[0][0], second)
+        picks = []
+        for f, (e, err, second) in bests.items():
+            g = e.link_faces[0] if e.link_faces[1] is f else e.link_faces[1]
+            bg = bests.get(g)
+            if (bg is None or bg[0] is not e or err > anchor_max
+                    or second - err < anchor_margin
+                    or bg[2] - err < anchor_margin):
+                continue
+            if f.index < g.index:
+                picks.append((err, e.index, e))
+        picks.sort(key=lambda p: (p[0], p[1]))
+        for _err, _i, e in picks:
+            seed_pair(e)   # anchors are not counted as seeds
+        drain()
     if auto:
         cands = []
         for e in bm.edges:

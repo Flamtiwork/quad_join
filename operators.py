@@ -27,19 +27,6 @@ def _settings_props():
                  "first (like Blender's Tris to Quads)"),
             ),
             default="LINES"),
-        "seeds": EnumProperty(
-            name="Seeds",
-            description="Grid Lines: where growing starts",
-            items=(
-                ("AUTO", "Automatic",
-                 "Start from the most rectangular triangle pairs, calm "
-                 "areas first. Edit Mode: inside the selected faces"),
-                ("SELECTED", "From Selection",
-                 "Edit Mode: start from the selected quads, triangles or "
-                 "edges between two triangles and grow over the whole "
-                 "connected mesh"),
-            ),
-            default="AUTO"),
         "line_angle": FloatProperty(
             name="Max Line Bend",
             description="Grid Lines: how much a grid line may bend at a "
@@ -47,6 +34,14 @@ def _settings_props():
                         "more accurate, higher grows further",
             subtype="ANGLE", default=math.radians(35.0),
             min=math.radians(5.0), max=math.radians(80.0), step=100),
+        "shape_guard": FloatProperty(
+            name="Shape Guard",
+            description="Grid Lines: do not take a cell if its triangles "
+                        "make a quad this much squarer with another "
+                        "neighbour (keeps growth from switching to a lattice "
+                        "of diagonals). 0 turns the guard off",
+            subtype="ANGLE", default=math.radians(15.0),
+            min=0.0, max=math.radians(60.0), step=100),
         "fill": BoolProperty(
             name="Fill Remaining",
             description="Grid Lines: join the triangles left after growing "
@@ -94,8 +89,9 @@ SETTING_KEYS = tuple(_settings_props().keys())
 
 def _make_settings(op, context):
     s = core.Settings(**{k: getattr(op, k) for k in SETTING_KEYS})
-    if context.mode != "EDIT_MESH":
-        s.seeds = "AUTO"
+    # Grid Lines: Edit Mode = manual seeds (the selection), Object Mode =
+    # automatic seeds over the whole object.
+    s.seeds = "SELECTED" if context.mode == "EDIT_MESH" else "AUTO"
     return s
 
 
@@ -128,19 +124,23 @@ def _set_report(lines):
 
 
 def _scope(bm, settings, edit):
-    """Faces the join may change: Edit Mode + automatic seeds = selection."""
-    if edit and settings.seeds == "AUTO":
+    """Faces the join may change. Object Mode: everything. Edit Mode:
+    Grid Lines works on the connected pieces of mesh that hold the selected
+    seed (other pieces of the object stay as they are); Best Shape works on
+    the selected faces."""
+    if not edit:
+        return None
+    if settings.method == "SHAPE":
         return [f for f in bm.faces if f.select]
-    return None
+    return core.islands_of_selection(bm) or None   # None: run reports "no seed"
 
 
 def _draw_settings(layout, data, context):
     col = layout.column()
     col.prop(data, "method")
     if data.method == "LINES":
-        if context.mode == "EDIT_MESH":
-            col.prop(data, "seeds")
         col.prop(data, "line_angle")
+        col.prop(data, "shape_guard")
         col.prop(data, "fill")
     else:
         col.prop(data, "angle_limit")
@@ -151,6 +151,32 @@ def _draw_settings(layout, data, context):
     col.prop(data, "keep_seam")
     col.prop(data, "keep_material")
     col.prop(data, "keep_uv")
+
+
+def _result_props():
+    """Object Mode output settings of the join operator."""
+    return {
+        "result": EnumProperty(
+            name="Result",
+            description="Object Mode: where to write the result",
+            items=(
+                ("COPY", "New Object", "Write the result into a copy named "
+                 "<name>_quads; the original is not changed"),
+                ("REPLACE", "In Place", "Change the selected objects"),
+            ),
+            default="COPY"),
+        "hide_original": BoolProperty(
+            name="Hide Original",
+            description="Hide the source object after making the copy",
+            default=False),
+    }
+
+
+def _draw_result(layout, data):
+    col = layout.column()
+    col.prop(data, "result")
+    if data.result == "COPY":
+        col.prop(data, "hide_original")
 
 
 def _select_only(bm, faces):
@@ -169,19 +195,7 @@ material borders or UV splits"""
     bl_options = {"REGISTER", "UNDO"}
 
     __annotations__ = dict(_settings_props())
-    __annotations__["result"] = EnumProperty(
-        name="Result",
-        description="Object Mode only: where to write the result",
-        items=(
-            ("COPY", "New Object", "Write the result into a copy named "
-             "<name>_quads; the original is not changed"),
-            ("REPLACE", "Replace", "Change the selected objects"),
-        ),
-        default="COPY")
-    __annotations__["hide_original"] = BoolProperty(
-        name="Hide Original",
-        description="Hide the source object after making the copy",
-        default=False)
+    __annotations__.update(_result_props())
 
     @classmethod
     def poll(cls, context):
@@ -193,9 +207,7 @@ material borders or UV splits"""
         _draw_settings(layout, self, context)
         if context.mode == "OBJECT":
             layout.separator()
-            layout.prop(self, "result")
-            if self.result == "COPY":
-                layout.prop(self, "hide_original")
+            _draw_result(layout, self)
 
     def execute(self, context):
         settings = _make_settings(self, context)
@@ -333,8 +345,71 @@ class MESH_OT_quad_join_preview_clear(bpy.types.Operator):
         return {"FINISHED"}
 
 
+HELP_SECTIONS = (
+    ("Quad Join", (
+        "Turns triangles into quads by removing edges only. No vertex moves.",
+        "Sharp edges, UV seams, material borders and UV splits are kept",
+        "(each can be switched off below).",
+    )),
+    ("Object Mode: automatic", (
+        "Works on the whole selected objects. Seeds are found automatically:",
+        "the most rectangular triangle pairs, calm areas first.",
+        "Result: a copy <name>_quads (default) or In Place.",
+    )),
+    ("Edit Mode: manual seed", (
+        "Select a seed: a quad, a triangle, or an edge between two triangles.",
+        "Only the connected piece of mesh that holds the seed is changed;",
+        "other pieces of the object stay as they are. Several seeds in",
+        "several pieces work too. Remaining triangles get selected.",
+    )),
+    ("Method: Grid Lines", (
+        "Grows quads from the seed along the grid lines, like by hand: edges",
+        "that continue the sides of finished quads stay, the diagonal of the",
+        "next cell is removed. Stops where a line does not continue clearly.",
+        "Max Line Bend: how much a line may bend and still continue.",
+        "Shape Guard: refuse a cell whose triangles make a clearly squarer quad",
+        "with another neighbour (keeps growth off a lattice of diagonals).",
+        "Fill Remaining: join the rest with Blender's Tris to Quads.",
+    )),
+    ("Method: Best Shape", (
+        "Pairs triangles by the shape of the quad, best first (like Tris to",
+        "Quads). Max Angle / Max Shape Error limit the pairs. In Edit Mode it",
+        "works on the selected faces.",
+    )),
+    ("Preview and report", (
+        "Preview draws the plan without changing the mesh: green = edges to",
+        "remove; triangles that stay: orange = protected edge, red = line does",
+        "not continue / limits, blue = border or no free neighbour.",
+        "The report lists triangles, quads, n-gons and poles before -> after.",
+        "After Join, F9 (Adjust Last Operation) changes the settings.",
+    )),
+)
+
+
+class MESH_OT_quad_join_help(bpy.types.Operator):
+    """How Quad Join works"""
+    bl_idname = "mesh.quad_join_help"
+    bl_label = "Quad Join Help"
+    bl_options = {"INTERNAL"}
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_popup(self, width=520)
+
+    def draw(self, context):
+        col = self.layout.column(align=True)
+        for title, lines in HELP_SECTIONS:
+            col.label(text=title, icon="DOT")
+            for line in lines:
+                col.label(text="    " + line)
+            col.separator()
+
+    def execute(self, context):
+        return {"FINISHED"}
+
+
 classes = (
     MESH_OT_quad_join,
     MESH_OT_quad_join_preview,
     MESH_OT_quad_join_preview_clear,
+    MESH_OT_quad_join_help,
 )

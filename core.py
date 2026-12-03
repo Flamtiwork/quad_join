@@ -73,6 +73,8 @@ class Settings:
     # LINES
     seeds: str = "AUTO"                       # "AUTO" or "SELECTED"
     line_angle: float = math.radians(35.0)    # max bend of a grid line
+    shape_guard: float = math.radians(15.0)   # 0 = off, see grow.grow()
+    anchors: bool = True                      # shape-confident pairs first
     fill: bool = False                        # join the rest with Blender
     # SHAPE
     angle_limit: float = math.radians(40.0)  # max bend between the two tris
@@ -384,6 +386,25 @@ def _blender_join(bm, faces, settings):
         bmesh.ops.join_triangles(bm, **kw)
 
 
+def islands_of_selection(bm):
+    """Faces of every connected piece of mesh that holds a selected face or
+    a selected edge (the pieces where a manual seed was placed)."""
+    start = [f for f in bm.faces if f.select]
+    for e in bm.edges:
+        if e.select:
+            start.extend(e.link_faces)
+    seen = set(start)
+    stack = list(seen)
+    while stack:
+        f = stack.pop()
+        for e in f.edges:
+            for g in e.link_faces:
+                if g not in seen:
+                    seen.add(g)
+                    stack.append(g)
+    return [f for f in bm.faces if f in seen]
+
+
 def selection_seeds(bm, scope=None):
     """Seeds for LINES with ``seeds="SELECTED"``: selected faces, and selected
     edges that are not inside the selected faces."""
@@ -452,7 +473,9 @@ def run(bm, faces=None, settings=None):
             diags, n_seeds = _grow.grow(
                 bm, can_remove, scope, seed_f, seed_e,
                 auto=(settings.seeds != "SELECTED"),
-                line_angle=settings.line_angle)
+                line_angle=settings.line_angle,
+                shape_guard=(settings.shape_guard or None),
+                anchors=settings.anchors)
             if diags:
                 bmesh.ops.dissolve_edges(bm, edges=diags, use_verts=False,
                                          use_face_split=False)

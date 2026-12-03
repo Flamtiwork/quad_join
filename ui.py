@@ -6,6 +6,7 @@ from . import operators, preview
 
 class QuadJoinSettings(bpy.types.PropertyGroup):
     __annotations__ = dict(operators._settings_props())
+    __annotations__.update(operators._result_props())
 
 
 def _pass_settings(op, s):
@@ -23,35 +24,43 @@ class VIEW3D_PT_quad_join(bpy.types.Panel):
     def poll(cls, context):
         return context.mode in {"OBJECT", "EDIT_MESH"}
 
+    def draw_header_preset(self, context):
+        self.layout.operator("mesh.quad_join_help", text="", icon="QUESTION",
+                             emboss=False)
+
     def draw(self, context):
         layout = self.layout
         s = context.scene.quad_join
         layout.use_property_split = True
         layout.use_property_decorate = False
+        if context.mode == "EDIT_MESH":
+            hint = ("Seed: select quad, triangle or edge; "
+                    "only its piece changes" if s.method == "LINES"
+                    else "Works on the selected faces")
+        else:
+            hint = "Whole selected objects, automatic seeds"
+        layout.label(text=hint, icon="INFO")
         operators._draw_settings(layout, s, context)
+        if context.mode == "OBJECT":
+            layout.separator()
+            operators._draw_result(layout, s)
 
         layout.separator()
+        row = layout.row(align=True)
+        row.scale_y = 1.4
+        op = row.operator("mesh.quad_join", icon="MOD_TRIANGULATE",
+                          text="Join")
+        _pass_settings(op, s)
+        if context.mode == "OBJECT":
+            op.result = s.result
+            op.hide_original = s.hide_original
+
         row = layout.row(align=True)
         op = row.operator("mesh.quad_join_preview", icon="HIDE_OFF",
                           text="Preview")
         _pass_settings(op, s)
         if preview.is_active():
             row.operator("mesh.quad_join_preview_clear", icon="X", text="")
-
-        if context.mode == "OBJECT":
-            col = layout.column(align=True)
-            op = col.operator("mesh.quad_join", icon="DUPLICATE",
-                              text="Join to New Object")
-            _pass_settings(op, s)
-            op.result = "COPY"
-            op = col.operator("mesh.quad_join", icon="MOD_TRIANGULATE",
-                              text="Join in Place")
-            _pass_settings(op, s)
-            op.result = "REPLACE"
-        else:
-            op = layout.operator("mesh.quad_join", icon="MOD_TRIANGULATE",
-                                 text="Join Selected Faces")
-            _pass_settings(op, s)
 
         if operators.LAST_REPORT:
             box = layout.box()

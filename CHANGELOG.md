@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.2.0
+
+- Grid Lines no longer switches to a lattice of diagonals where the
+  direction of the triangulation diagonals changes (regular meshes with
+  6-edge vertices, fans around corners):
+  - **Anchors**: pairs that are clearly each other's best partner by shape
+    are joined in every zone before growing.
+  - **Shape Guard** (default 15°): a cell is refused if its triangles make a
+    clearly squarer quad with another neighbour; the front stops there.
+- One **Join** button for both methods; Object Mode output is the *Result*
+  setting (New Object / In Place).
+- Seeds: Object Mode = automatic over the whole object; Edit Mode = manual
+  seed, and only the connected piece of mesh holding the seed is changed.
+- **?** help button in the panel header; a hint line shows what the current
+  mode will do.
+
+
 ## 1.1.0
 
 - New default method **Grid Lines**: quads grow from seeds along the grid
