@@ -102,7 +102,7 @@ def corner_error(cell):
 
 def grow(bm, can_remove, scope=None, seed_faces=(), seed_edges=(),
          auto=True, line_angle=math.radians(35.0),
-         shape_guard=math.radians(15.0), anchors=True,
+         shape_guard=None, anchors=False,
          anchor_margin=math.radians(20.0), anchor_max=math.radians(25.0)):
     """Plan diagonals to remove by growing quads along grid lines.
 
@@ -256,7 +256,7 @@ def grow(bm, can_remove, scope=None, seed_faces=(), seed_edges=(),
         if seed_pair(e):
             n_seeds += 1
             drain()
-    if anchors:
+    if auto and anchors:
         # Anchors: pairs that are clearly each other's best partner by shape
         # (square-ish quad, and a clear margin over every other pairing of
         # both triangles). Taken in every zone before growing, so fronts

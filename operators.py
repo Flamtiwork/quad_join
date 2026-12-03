@@ -36,12 +36,21 @@ def _settings_props():
             min=math.radians(5.0), max=math.radians(80.0), step=100),
         "shape_guard": FloatProperty(
             name="Shape Guard",
-            description="Grid Lines: do not take a cell if its triangles "
-                        "make a quad this much squarer with another "
-                        "neighbour (keeps growth from switching to a lattice "
-                        "of diagonals). 0 turns the guard off",
-            subtype="ANGLE", default=math.radians(15.0),
+            description="Grid Lines, Object Mode: do not take a cell if its "
+                        "triangles make a quad this much squarer with "
+                        "another neighbour. Helps on regular triangulations "
+                        "where growth switches to a lattice of diagonals; "
+                        "leaves more triangles. 0 = off (default)",
+            subtype="ANGLE", default=0.0,
             min=0.0, max=math.radians(60.0), step=100),
+        "anchors": BoolProperty(
+            name="Shape Anchors",
+            description="Grid Lines, Object Mode: before growing, join the "
+                        "pairs that are clearly each other's best partner "
+                        "by shape in every zone. Helps where the direction "
+                        "of the diagonals changes; pairs there are chosen "
+                        "by shape, not by lines",
+            default=False),
         "fill": BoolProperty(
             name="Fill Remaining",
             description="Grid Lines: join the triangles left after growing "
@@ -91,7 +100,12 @@ def _make_settings(op, context):
     s = core.Settings(**{k: getattr(op, k) for k in SETTING_KEYS})
     # Grid Lines: Edit Mode = manual seeds (the selection), Object Mode =
     # automatic seeds over the whole object.
-    s.seeds = "SELECTED" if context.mode == "EDIT_MESH" else "AUTO"
+    if context.mode == "EDIT_MESH":
+        s.seeds = "SELECTED"
+        s.shape_guard = 0.0     # manual seed: pure line growth
+        s.anchors = False
+    else:
+        s.seeds = "AUTO"
     return s
 
 
@@ -140,7 +154,9 @@ def _draw_settings(layout, data, context):
     col.prop(data, "method")
     if data.method == "LINES":
         col.prop(data, "line_angle")
-        col.prop(data, "shape_guard")
+        if context.mode != "EDIT_MESH":
+            col.prop(data, "shape_guard")
+            col.prop(data, "anchors")
         col.prop(data, "fill")
     else:
         col.prop(data, "angle_limit")
@@ -367,8 +383,9 @@ HELP_SECTIONS = (
         "that continue the sides of finished quads stay, the diagonal of the",
         "next cell is removed. Stops where a line does not continue clearly.",
         "Max Line Bend: how much a line may bend and still continue.",
-        "Shape Guard: refuse a cell whose triangles make a clearly squarer quad",
-        "with another neighbour (keeps growth off a lattice of diagonals).",
+        "Shape Guard, Shape Anchors (Object Mode, off by default): optional",
+        "help for regular triangulations where growth switches to a lattice of",
+        "diagonals. They pair by shape in places, so more triangles are left.",
         "Fill Remaining: join the rest with Blender's Tris to Quads.",
     )),
     ("Method: Best Shape", (

@@ -27,11 +27,13 @@ mesh:
    the end of a row) growing stops and the triangles are left for you.
    Optionally *Fill Remaining* joins them with Blender's Tris to Quads.
 
-Two safeguards keep growth on the real grid in regular triangulations,
-where every vertex has six edges and the diagonals form straight lines too
-(so lines alone cannot tell the real grid from a lattice of diagonals):
+Two optional safeguards (Object Mode, **off by default**) can help on regular
+triangulations, where every vertex has six edges and the diagonals form
+straight lines too, so growth may switch to a lattice of diagonals. They
+choose pairs by shape in places, so the result is less uniform and more
+triangles are left; try them only when plain growth goes wrong:
 
-- **Anchors**: before growing, pairs that are clearly each other's best
+- **Shape Anchors**: before growing, pairs that are clearly each other's best
   partner by shape are joined in every zone, so a front cannot carry a
   wrong lattice across a change of diagonal direction.
 - **Shape Guard**: a cell is not taken if its triangles make a clearly
@@ -87,7 +89,8 @@ Sidebar (`N`) → **Quad Join** tab, in Object Mode or Edit Mode.
 |---|---|---|
 | Method | | Grid Lines or Best Shape. |
 | Max Line Bend | Grid Lines | How much a grid line may bend at a vertex and still continue (default 35°). Lower is more accurate, higher grows further. |
-| Shape Guard | Grid Lines | Refuse a cell whose triangles make a quad this much squarer (max corner error) with another neighbour (default 15°, 0 = off). |
+| Shape Guard | Grid Lines, Object Mode | Refuse a cell whose triangles make a quad this much squarer (max corner error) with another neighbour. Off (0) by default. |
+| Shape Anchors | Grid Lines, Object Mode | Join shape-confident pairs in every zone before growing. Off by default. |
 | Fill Remaining | Grid Lines | Join the triangles left after growing with Blender's Tris to Quads (no angle limits, protected edges kept). More quads, but paired by shape. |
 | Max Angle | Best Shape | Largest bend between two triangles that may become one quad (default 40°). |
 | Max Shape Error | Best Shape | Largest deviation of any quad corner from 90° (default 40°). Concave quads are never made. |

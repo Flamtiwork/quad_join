@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.1
+
+- Grid Lines is pure line growth again by default: Shape Guard and Shape
+  Anchors (added in 1.2.0) pulled the result towards shape pairing and left
+  patches of triangles on skewed grids. Both are now off by default and
+  only available in Object Mode; a manual seed in Edit Mode always grows
+  by lines alone.
+
 ## 1.2.0
 
 - Grid Lines no longer switches to a lattice of diagonals where the

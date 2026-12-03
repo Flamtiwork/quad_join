@@ -73,8 +73,8 @@ class Settings:
     # LINES
     seeds: str = "AUTO"                       # "AUTO" or "SELECTED"
     line_angle: float = math.radians(35.0)    # max bend of a grid line
-    shape_guard: float = math.radians(15.0)   # 0 = off, see grow.grow()
-    anchors: bool = True                      # shape-confident pairs first
+    shape_guard: float = 0.0                  # 0 = off, see grow.grow()
+    anchors: bool = False                     # shape-confident pairs first
     fill: bool = False                        # join the rest with Blender
     # SHAPE
     angle_limit: float = math.radians(40.0)  # max bend between the two tris

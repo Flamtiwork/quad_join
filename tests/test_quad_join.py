@@ -506,7 +506,7 @@ def test_corner_error_and_guard_settings():
     assert grow.corner_error(sq) < 1e-6
     assert abs(math.degrees(grow.corner_error(rh)) - 45) < 1e-4
     s = core.Settings()
-    assert s.shape_guard > 0 and s.anchors
+    assert s.shape_guard == 0 and not s.anchors   # pure line growth by default
     # guard and anchors off still runs (the 1.1 behaviour)
     verts, tris, truth = wavy_grid()
     bm = bm_from(verts, tris)
