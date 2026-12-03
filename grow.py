@@ -21,18 +21,32 @@ import math
 
 AUTO_SEED_MIN_SCORE = 0.75   # how rectangular an automatic seed must be
 AMBIGUITY_MARGIN = 0.05      # best option must beat the second by this much
+MIN_CORNER = math.radians(15.0)   # see quad_is_convex()
 
 
 def quad_is_convex(vs):
-    """True for a convex, non-self-intersecting quad (vertices in order)."""
+    """True for a properly convex quad (vertices in order): no corner is
+    flatter than 180 - MIN_CORNER or sharper than MIN_CORNER degrees.
+
+    The corner limit matters in strips of very thin cells: there a row edge
+    and a cell diagonal are almost parallel, and without it growth can pair
+    two slivers over the short edge into a "quad" with a ~180 degree corner,
+    which then spreads along the whole strip."""
     p = [v.co for v in vs]
     n = (p[2] - p[0]).cross(p[3] - p[1])
     if n.length_squared < 1e-24:
         return False
     for i in range(4):
-        c = (p[(i + 1) % 4] - p[i]).cross(p[(i + 2) % 4] - p[(i + 1) % 4])
-        if c.dot(n) <= 0.0:
+        u = p[i] - p[(i + 1) % 4]
+        w = p[(i + 2) % 4] - p[(i + 1) % 4]
+        if w.cross(u).dot(n) <= 0.0:
             return False
+        if MIN_CORNER > 0.0:
+            if u.length_squared < 1e-24 or w.length_squared < 1e-24:
+                return False
+            a = u.angle(w)
+            if a < MIN_CORNER or a > math.pi - MIN_CORNER:
+                return False
     return True
 
 

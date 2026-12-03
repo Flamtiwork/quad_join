@@ -514,6 +514,59 @@ def test_corner_error_and_guard_settings():
     assert len(quads_of(bm) & truth) / len(truth) >= 0.98
 
 
+def thin_strip_grid(seed=1, cols=24, quant=2e-4):
+    """Grid with a strip of very thin rows (aspect ~20:1) in the middle,
+    coordinates rounded like in game-exported meshes, random diagonals."""
+    import random
+    rnd = random.Random(seed)
+    heights = [0.02] * 6 + [0.001] * 14 + [0.02] * 6
+    ys = [0.0]
+    for h in heights:
+        ys.append(ys[-1] + h)
+    verts = []
+    for j, y in enumerate(ys):
+        for i in range(cols + 1):
+            x = i * 0.0213
+            z = 0.05 * math.sin(x * 4.0) + 0.3 * (y - 0.13) ** 2
+            verts.append(tuple(round(c / quant) * quant for c in (x, y, z)))
+    tris, truth = [], set()
+    n = cols + 1
+    for j in range(len(heights)):
+        for i in range(cols):
+            a = j * n + i
+            b, c, d = a + 1, a + n + 1, a + n
+            truth.add(frozenset((a, b, c, d)))
+            if rnd.random() < 0.5:
+                tris += [(a, b, c), (a, c, d)]
+            else:
+                tris += [(a, b, d), (b, c, d)]
+    return verts, tris, truth, len(heights), cols
+
+
+def test_lines_thin_row_strip_keeps_columns():
+    """Growth must cross a strip of very thin rows without pairing slivers
+    over the short edges, whatever cell the manual seed is in."""
+    grow = sys.modules[ADDON.__name__ + ".grow"]
+    verts, tris, truth, rows, cols = thin_strip_grid()
+    worst = 1.0
+    for row, col in ((1, 2), (12, 5), (9, 20), (24, 12), (13, 0)):
+        bm = bm_from(verts, tris)
+        bm.faces[2 * (row * cols + col)].select_set(True)
+        core.run(bm, settings=L(seeds="SELECTED"))
+        got = quads_of(bm)
+        assert got <= truth, ("wrong quads", row, col, len(got - truth))
+        worst = min(worst, len(got) / len(truth))
+    assert worst >= 0.9, worst
+    # flat and needle corners are refused
+    b2 = bmesh.new()
+    flat = [b2.verts.new(c) for c in
+            ((0, 0, 0), (1, 0.01, 0), (2, 0, 0), (1, -0.01, 0))]
+    assert not grow.quad_is_convex(flat)
+    thin = [b2.verts.new(c) for c in
+            ((0, 0, 0), (1, 0, 0), (1, 0.03, 0), (0, 0.03, 0))]
+    assert grow.quad_is_convex(thin)
+
+
 def test_lines_scope_subset():
     verts, tris, truth = wavy_grid(n=8)
     bm = bm_from(verts, tris)

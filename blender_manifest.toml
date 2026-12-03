@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "quad_join"
-version = "1.2.1"
+version = "1.2.2"
 name = "Quad Join"
 tagline = "Tris to quads along grid lines, keeping sharps, seams, materials"
 maintainer = "Flamtiwork"

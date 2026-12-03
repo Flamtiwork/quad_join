@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.2
+
+- Grid Lines: fixed broken grids in strips of very thin cells (aspect
+  20:1 and more). There a row edge and a cell diagonal are almost parallel,
+  and growth could pair two slivers over the short edge into a "quad" with a
+  ~180 degree corner, which then spread along the strip and shifted the
+  columns. Cells with a corner flatter than 165 or sharper than 15 degrees
+  are now refused. The result no longer depends on where the seed is.
+
 ## 1.2.1
 
 - Grid Lines is pure line growth again by default: Shape Guard and Shape

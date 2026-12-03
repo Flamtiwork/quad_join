@@ -22,7 +22,9 @@ mesh:
    removed. Which diagonal that is follows from the neighbours' lines, not
    from the shape of the cell, so neighbouring cells may have their diagonals
    in different directions and still come out right.
-4. Cells with the straightest continuation go first.
+4. Cells with the straightest continuation go first. A cell must be properly
+   convex: no corner flatter than 165° or sharper than 15° (this keeps
+   growth from pairing slivers in strips of very thin cells).
 5. Where a line does not continue clearly (rows converge, a fan, a crease,
    the end of a row) growing stops and the triangles are left for you.
    Optionally *Fill Remaining* joins them with Blender's Tris to Quads.
