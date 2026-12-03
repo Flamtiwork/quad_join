@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+import bpy
+
+from . import operators, preview
+
+
+class QuadJoinSettings(bpy.types.PropertyGroup):
+    __annotations__ = dict(operators._settings_props())
+
+
+def _pass_settings(op, s):
+    for k in operators.SETTING_KEYS:
+        setattr(op, k, getattr(s, k))
+
+
+class VIEW3D_PT_quad_join(bpy.types.Panel):
+    bl_label = "Quad Join"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Quad Join"
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode in {"OBJECT", "EDIT_MESH"}
+
+    def draw(self, context):
+        layout = self.layout
+        s = context.scene.quad_join
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        operators._draw_settings(layout, s)
+
+        layout.separator()
+        row = layout.row(align=True)
+        op = row.operator("mesh.quad_join_preview", icon="HIDE_OFF",
+                          text="Preview")
+        _pass_settings(op, s)
+        if preview.is_active():
+            row.operator("mesh.quad_join_preview_clear", icon="X", text="")
+
+        if context.mode == "OBJECT":
+            col = layout.column(align=True)
+            op = col.operator("mesh.quad_join", icon="DUPLICATE",
+                              text="Join to New Object")
+            _pass_settings(op, s)
+            op.result = "COPY"
+            op = col.operator("mesh.quad_join", icon="MOD_TRIANGULATE",
+                              text="Join in Place")
+            _pass_settings(op, s)
+            op.result = "REPLACE"
+        else:
+            op = layout.operator("mesh.quad_join", icon="MOD_TRIANGULATE",
+                                 text="Join Selected Faces")
+            _pass_settings(op, s)
+
+        if operators.LAST_REPORT:
+            box = layout.box()
+            for line in operators.LAST_REPORT:
+                box.label(text=line)
+        if preview.is_active():
+            box = layout.box()
+            box.label(text="Green: edges to remove")
+            box.label(text="Orange: kept by sharp/seam/material/UV")
+            box.label(text="Red: kept by angle/shape")
+            box.label(text="Blue: border or partner taken")
+
+
+def _menu_edit(self, context):
+    self.layout.separator()
+    self.layout.operator("mesh.quad_join_preview", text="Preview Quad Join")
+    self.layout.operator("mesh.quad_join", text="Quad Join (Keep Sharp/Seams)")
+
+
+def _menu_object(self, context):
+    self.layout.separator()
+    self.layout.operator("mesh.quad_join", text="Quad Join (Keep Sharp/Seams)")
+
+
+classes = (QuadJoinSettings, VIEW3D_PT_quad_join)
+
+
+def register():
+    for c in classes:
+        bpy.utils.register_class(c)
+    bpy.types.Scene.quad_join = bpy.props.PointerProperty(type=QuadJoinSettings)
+    bpy.types.VIEW3D_MT_edit_mesh_faces.append(_menu_edit)
+    bpy.types.VIEW3D_MT_object.append(_menu_object)
+
+
+def unregister():
+    bpy.types.VIEW3D_MT_object.remove(_menu_object)
+    bpy.types.VIEW3D_MT_edit_mesh_faces.remove(_menu_edit)
+    del bpy.types.Scene.quad_join
+    for c in reversed(classes):
+        bpy.utils.unregister_class(c)

@@ -1,0 +1,29 @@
+schema_version = "1.0.0"
+
+id = "quad_join"
+version = "1.0.0"
+name = "Quad Join"
+tagline = "Join triangles into quads, keeping sharps, seams and materials"
+maintainer = "Flamtiwork"
+type = "add-on"
+
+website = "https://github.com/Flamtiwork/quad_join"
+
+tags = ["Mesh", "Modeling"]
+
+blender_version_min = "4.2.0"
+
+license = [
+  "SPDX:GPL-3.0-or-later",
+]
+
+[build]
+paths_exclude_pattern = [
+  "__pycache__/",
+  "/.git/",
+  "/.gitignore",
+  "/tests/",
+  "/dist/",
+  "/tools/",
+  "*.zip",
+]

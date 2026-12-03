@@ -1,0 +1,386 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Tests for Quad Join. Run in background Blender:
+
+    blender -b --python-exit-code 1 --python tests/test_quad_join.py
+
+Use tests/run_tests.ps1 (or run_tests.sh) to run them with an isolated,
+temporary user profile. Do not add --factory-startup.
+"""
+
+import importlib.util
+import math
+import os
+import sys
+import traceback
+
+import bmesh
+import bpy
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def load_addon():
+    if os.environ.get("QUAD_JOIN_INSTALLED"):
+        # installed from the zip by run_tests: use the installed extension
+        import addon_utils
+        mod = next((m for m in addon_utils.modules()
+                    if m.__name__.endswith(".quad_join")), None)
+        assert mod is not None, "installed extension not found"
+        addon_utils.enable(mod.__name__, default_set=True)
+        assert hasattr(bpy.ops.mesh, "quad_join"), "operator missing"
+        return sys.modules[mod.__name__]
+    spec = importlib.util.spec_from_file_location(
+        "quad_join", os.path.join(ROOT, "__init__.py"),
+        submodule_search_locations=[ROOT])
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["quad_join"] = mod
+    spec.loader.exec_module(mod)
+    mod.register()
+    return mod
+
+
+ADDON = load_addon()
+core = sys.modules[ADDON.__name__ + ".core"]
+
+
+# ---------------------------------------------------------------------------
+# mesh builders
+
+def grid_bm(n=4, size=2.0, triangulate=True):
+    bm = bmesh.new()
+    bmesh.ops.create_grid(bm, x_segments=n, y_segments=n, size=size / 2)
+    if triangulate:
+        bmesh.ops.triangulate(bm, faces=bm.faces[:])
+    bm.faces.ensure_lookup_table()
+    bm.edges.ensure_lookup_table()
+    return bm
+
+
+def quad_pair_bm(z_fold=0.0, opp=(1.0, 1.0, 0.0)):
+    """Two triangles sharing edge (0,0)-(1,0)... returns bm, shared edge.
+    v0=(0,0,0) v1=(1,1,0) is the diagonal; a=(1,0,0) b=opposite."""
+    bm = bmesh.new()
+    v0 = bm.verts.new((0, 0, 0))
+    v1 = bm.verts.new((1, 1, 0))
+    a = bm.verts.new((1, 0, 0))
+    b = bm.verts.new((0, 1, z_fold))
+    f1 = bm.faces.new((v0, a, v1))
+    f2 = bm.faces.new((v0, v1, b))
+    e = bm.edges.get((v0, v1))
+    bm.normal_update()
+    return bm, e, f1, f2
+
+
+def diagonals(bm):
+    """Interior edges that are not axis-aligned (triangulation diagonals)."""
+    out = []
+    for e in bm.edges:
+        if len(e.link_faces) != 2:
+            continue
+        d = e.verts[0].co - e.verts[1].co
+        if abs(d.x) > 1e-6 and abs(d.y) > 1e-6:
+            out.append(e)
+    return out
+
+
+def edge_keys(edges):
+    return {tuple(sorted((tuple(round(c, 5) for c in v.co) for v in e.verts)))
+            for e in edges}
+
+
+# ---------------------------------------------------------------------------
+# tests
+
+def test_grid_all_quads():
+    bm = grid_bm(4)
+    assert len(bm.faces) == 32
+    rep = core.join_tris(bm)
+    assert rep["after"] == {"tris": 0, "quads": 16, "ngons": 0}, rep
+    assert rep["joined"] == 16
+    assert rep["before"]["tris"] - rep["after"]["tris"] == 2 * rep["joined"]
+
+
+def test_grid_keeps_sharp_seam_material_lines():
+    bm = grid_bm(4)
+    # mark the column x == 0 sharp, row y == 0 seam
+    sharp, seam = [], []
+    for e in bm.edges:
+        xs = [v.co.x for v in e.verts]
+        ys = [v.co.y for v in e.verts]
+        if all(abs(x) < 1e-6 for x in xs):
+            e.smooth = False
+            sharp.append(e)
+        if all(abs(y) < 1e-6 for y in ys):
+            e.seam = True
+            seam.append(e)
+    # material 1 on faces with x > 0.5
+    for f in bm.faces:
+        if f.calc_center_median().x > 0.5:
+            f.material_index = 1
+    sharp_k, seam_k = edge_keys(sharp), edge_keys(seam)
+    rep = core.join_tris(bm)
+    assert rep["after"]["tris"] == 0 and rep["after"]["quads"] == 16, rep
+    assert edge_keys([e for e in bm.edges if not e.smooth]) == sharp_k
+    assert edge_keys([e for e in bm.edges if e.seam]) == seam_k
+    border = [e for e in bm.edges if len(e.link_faces) == 2 and
+              e.link_faces[0].material_index != e.link_faces[1].material_index]
+    assert len(border) == 4, len(border)  # line x == 0.5, 4 segments
+
+
+def test_sharp_diagonals_stay():
+    bm = grid_bm(2)
+    diags = diagonals(bm)
+    assert len(diags) == 4
+    diags[0].smooth = False
+    diags[1].smooth = False
+    rep = core.join_tris(bm)
+    assert rep["after"]["tris"] == 4 and rep["after"]["quads"] == 2, rep
+    assert rep["left"] == {"sharp": 4}, rep
+    assert sum(1 for e in bm.edges if not e.smooth) == 2
+
+    bm = grid_bm(2)
+    for e in diagonals(bm)[:2]:
+        e.smooth = False
+    rep = core.join_tris(bm, settings=core.Settings(keep_sharp=False))
+    assert rep["after"]["tris"] == 0, rep
+
+
+def test_seam_and_material_on_diagonal():
+    bm, e, f1, f2 = quad_pair_bm()
+    e.seam = True
+    rep = core.join_tris(bm)
+    assert rep["joined"] == 0 and rep["left"] == {"seam": 2}, rep
+    bm, e, f1, f2 = quad_pair_bm()
+    e.seam = True
+    assert core.join_tris(bm, settings=core.Settings(keep_seam=False))["joined"] == 1
+
+    bm, e, f1, f2 = quad_pair_bm()
+    f2.material_index = 1
+    rep = core.join_tris(bm)
+    assert rep["joined"] == 0 and rep["left"] == {"material": 2}, rep
+    bm, e, f1, f2 = quad_pair_bm()
+    f2.material_index = 1
+    assert core.join_tris(bm, settings=core.Settings(keep_material=False))["joined"] == 1
+
+
+def test_uv_split_on_diagonal():
+    def make():
+        bm, e, f1, f2 = quad_pair_bm()
+        uv = bm.loops.layers.uv.new("UVMap")
+        for f in (f1, f2):
+            for l in f.loops:
+                l[uv].uv = (l.vert.co.x, l.vert.co.y)
+        for l in f2.loops:  # move the second triangle to another island
+            l[uv].uv = l[uv].uv + type(l[uv].uv)((2.0, 0.0))
+        return bm, uv, f1, f2
+    bm, uv, f1, f2 = make()
+    rep = core.join_tris(bm)
+    assert rep["joined"] == 0 and rep["left"] == {"uv": 2}, rep
+    bm, uv, f1, f2 = make()
+    rep = core.join_tris(bm, settings=core.Settings(keep_uv=False))
+    assert rep["joined"] == 1, rep
+
+    # continuous UVs are kept on the new quad's loops
+    bm, e, f1, f2 = quad_pair_bm()
+    uv = bm.loops.layers.uv.new("UVMap")
+    for f in (f1, f2):
+        for l in f.loops:
+            l[uv].uv = (l.vert.co.x * 0.5, l.vert.co.y * 0.25)
+    core.join_tris(bm)
+    (q,) = bm.faces
+    assert len(q.verts) == 4
+    for l in q.loops:
+        assert abs(l[uv].uv.x - l.vert.co.x * 0.5) < 1e-6
+        assert abs(l[uv].uv.y - l.vert.co.y * 0.25) < 1e-6
+
+
+def test_angle_limit():
+    bm, *_ = quad_pair_bm(z_fold=1.0)  # strong fold (~55 deg)
+    rep = core.join_tris(bm)
+    assert rep["joined"] == 0 and rep["left"] == {"angle": 2}, rep
+    bm, *_ = quad_pair_bm(z_fold=1.0)
+    rep = core.join_tris(bm, settings=core.Settings(angle_limit=math.radians(80)))
+    assert rep["joined"] == 1, rep
+
+
+def test_concave_never_joined():
+    # dart: the shared edge v0-v1 is inside, the corner at v0 is > 180 deg
+    bm = bmesh.new()
+    v0 = bm.verts.new((0, 0, 0))
+    v1 = bm.verts.new((0, 2, 0))
+    a = bm.verts.new((-1, -0.5, 0))
+    b = bm.verts.new((1, -0.5, 0))
+    bm.faces.new((v0, v1, a))
+    bm.faces.new((v1, v0, b))
+    rep = core.join_tris(bm, settings=core.Settings(
+        angle_limit=math.pi, shape_limit=math.radians(89)))
+    assert rep["joined"] == 0 and rep["left"] == {"shape": 2}, rep
+
+
+def test_skewed_pair_needs_shape_limit():
+    # 45 deg rhombus: rejected by the default 40 deg, accepted with 50 deg
+    def make():
+        bm = bmesh.new()
+        vs = [bm.verts.new(c) for c in
+              ((0, 0, 0), (1, 0, 0), (2, 1, 0), (1, 1, 0))]
+        bm.faces.new((vs[0], vs[1], vs[2]))
+        bm.faces.new((vs[0], vs[2], vs[3]))
+        return bm
+    rep = core.join_tris(make())
+    assert rep["joined"] == 0 and rep["left"] == {"shape": 2}, rep
+    rep = core.join_tris(make(), settings=core.Settings(
+        shape_limit=math.radians(50)))
+    assert rep["joined"] == 1, rep
+
+
+def test_boundary_single_tri():
+    bm = bmesh.new()
+    vs = [bm.verts.new(c) for c in ((0, 0, 0), (1, 0, 0), (0, 1, 0))]
+    bm.faces.new(vs)
+    rep = core.join_tris(bm)
+    assert rep["joined"] == 0 and rep["left"] == {"boundary": 1}, rep
+
+
+def test_scope_subset():
+    bm = grid_bm(4)
+    faces = [f for f in bm.faces if f.calc_center_median().x < 0]
+    rep = core.join_tris(bm, faces)
+    assert rep["joined"] == 8, rep
+    assert rep["after"]["tris"] == 16 and rep["after"]["quads"] == 8, rep
+
+
+def test_improve_not_worse_on_sphere():
+    def sphere():
+        bm = bmesh.new()
+        bmesh.ops.create_uvsphere(bm, u_segments=24, v_segments=16, radius=1)
+        bmesh.ops.triangulate(bm, faces=bm.faces[:], quad_method="ALTERNATE")
+        return bm
+    a = core.join_tris(sphere(), settings=core.Settings(improve=False))
+    b = core.join_tris(sphere(), settings=core.Settings(improve=True))
+    assert b["joined"] >= a["joined"], (a, b)
+    assert b["after"]["ngons"] == 0
+    # the 24*14 quad band must come back fully
+    assert b["joined"] >= 24 * 14, b
+
+
+def test_plan_does_not_modify():
+    bm = grid_bm(3)
+    n = len(bm.faces)
+    p = core.plan(bm)
+    assert len(p.pairs) == 9 and len(bm.faces) == n
+
+
+# --- operator tests ---------------------------------------------------------
+
+def _new_object(name, bm):
+    me = bpy.data.meshes.new(name)
+    bm.to_mesh(me)
+    bm.free()
+    ob = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(ob)
+    return ob
+
+
+def _reset_scene():
+    if bpy.context.object and bpy.context.object.mode != "OBJECT":
+        bpy.ops.object.mode_set(mode="OBJECT")
+    for ob in list(bpy.data.objects):
+        bpy.data.objects.remove(ob)
+    for me in list(bpy.data.meshes):
+        bpy.data.meshes.remove(me)
+
+
+def _counts(me):
+    out = {3: 0, 4: 0}
+    for p in me.polygons:
+        out[min(p.loop_total, 4)] = out.get(min(p.loop_total, 4), 0) + 1
+    return out
+
+
+def test_operator_copy_and_replace():
+    _reset_scene()
+    bm = grid_bm(4)
+    for e in diagonals(bm)[:3]:
+        e.smooth = False
+    ob = _new_object("Part", bm)
+    m1 = bpy.data.materials.new("A")
+    m2 = bpy.data.materials.new("B")
+    ob.data.materials.append(m1)
+    ob.data.materials.append(m2)
+    ob.location = (1, 2, 3)
+    bpy.context.view_layer.update()
+    for o in bpy.context.scene.objects:
+        o.select_set(False)
+    ob.select_set(True)
+    bpy.context.view_layer.objects.active = ob
+
+    assert bpy.ops.mesh.quad_join(result="COPY") == {"FINISHED"}
+    copy = bpy.data.objects.get("Part_quads")
+    assert copy is not None
+    assert _counts(ob.data) == {3: 32, 4: 0}, _counts(ob.data)  # untouched
+    assert _counts(copy.data) == {3: 6, 4: 13}, _counts(copy.data)
+    assert tuple(copy.location) == (1, 2, 3)
+    assert [m.name for m in copy.data.materials] == ["A", "B"]
+    assert copy.select_get() and not ob.select_get()
+    assert any("Triangles: 32 -> 6" in l for l in ADDON.operators.LAST_REPORT)
+
+    copy.select_set(False)
+    ob.select_set(True)
+    bpy.context.view_layer.objects.active = ob
+    assert bpy.ops.mesh.quad_join(result="REPLACE") == {"FINISHED"}
+    assert _counts(ob.data) == {3: 6, 4: 13}
+    assert sum(1 for e in ob.data.edges if e.use_edge_sharp) == 3
+
+
+def test_operator_edit_mode_selection():
+    _reset_scene()
+    ob = _new_object("EditPart", grid_bm(4))
+    for o in bpy.context.scene.objects:
+        o.select_set(False)
+    ob.select_set(True)
+    bpy.context.view_layer.objects.active = ob
+    for p in ob.data.polygons:
+        p.select = p.center.x < 0
+    bpy.ops.object.mode_set(mode="EDIT")
+    assert bpy.ops.mesh.quad_join_preview() == {"FINISHED"}
+    assert ADDON.preview.is_active()
+    assert any("Preview" in l for l in ADDON.operators.LAST_REPORT)
+    assert bpy.ops.mesh.quad_join() == {"FINISHED"}
+    assert not ADDON.preview.is_active()
+    bpy.ops.object.mode_set(mode="OBJECT")
+    assert _counts(ob.data) == {3: 16, 4: 8}, _counts(ob.data)
+    assert all(p.select for p in ob.data.polygons if p.loop_total == 4)
+
+
+def test_operator_preview_object_mode():
+    _reset_scene()
+    ob = _new_object("Prev", grid_bm(2))
+    ob.select_set(True)
+    bpy.context.view_layer.objects.active = ob
+    assert bpy.ops.mesh.quad_join_preview() == {"FINISHED"}
+    assert _counts(ob.data) == {3: 8, 4: 0}  # unchanged
+    assert len(ADDON.preview._state["lines"]) == 8  # 4 edges * 2 points
+    assert bpy.ops.mesh.quad_join_preview_clear() == {"FINISHED"}
+    assert not ADDON.preview.is_active()
+
+
+def main():
+    tests = [(k, v) for k, v in globals().items()
+             if k.startswith("test_") and callable(v)]
+    failed = 0
+    for name, fn in tests:
+        try:
+            fn()
+            print("PASS", name)
+        except Exception:
+            failed += 1
+            print("FAIL", name)
+            traceback.print_exc()
+    print("\n%d passed, %d failed (Blender %s)" % (
+        len(tests) - failed, failed, bpy.app.version_string))
+    if not os.environ.get("QUAD_JOIN_INSTALLED"):
+        ADDON.unregister()
+    sys.exit(1 if failed else 0)
+
+
+main()
