@@ -5,7 +5,7 @@ import bmesh
 import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty
 
-from . import core, preview
+from . import core, preview, tris
 
 # last report shown in the sidebar panel: list of text lines
 LAST_REPORT = []
@@ -413,6 +413,12 @@ HELP_SECTIONS = (
         "Quads). Max Angle / Max Shape Error limit the pairs. In Edit Mode it",
         "works on the selected faces.",
     )),
+    ("Show Triangles", (
+        "Live highlight: every triangle is drawn red with its own outline,",
+        "on the selected objects or on all visible meshes of the scene, in",
+        "Object Mode and in Edit Mode. Delete a triangle or join two into a",
+        "quad and the highlight goes away. Base mesh, modifiers not applied.",
+    )),
     ("Preview and report", (
         "Preview draws the plan without changing the mesh: green = edges to",
         "remove; triangles that stay: orange = protected edge, red = line does",
@@ -445,7 +451,22 @@ class MESH_OT_quad_join_help(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class MESH_OT_quad_join_tris_live(bpy.types.Operator):
+    """Highlight every triangle in red, live: the highlight follows the mesh \nwhile you edit it. Nothing is changed"""
+    bl_idname = "mesh.quad_join_tris_live"
+    bl_label = "Show Triangles"
+    bl_options = {"REGISTER"}
+
+    def execute(self, context):
+        if tris.is_active():
+            tris.stop()
+        else:
+            tris.start(context)
+        return {"FINISHED"}
+
+
 classes = (
+    MESH_OT_quad_join_tris_live,
     MESH_OT_quad_join,
     MESH_OT_quad_join_preview,
     MESH_OT_quad_join_preview_clear,

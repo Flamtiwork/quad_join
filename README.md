@@ -74,6 +74,12 @@ Fast and complete, but it does not look at the neighbours' lines.
   changed, the other pieces of the object stay as they are, so you choose
   which parts get detriangulated. After joining, the remaining triangles are
   selected. (Best Shape in Edit Mode works on the selected faces.)
+- **Show Triangles**: a live highlight, separate from Preview. Every
+  triangle is drawn red with its own outline, on the selected objects or on
+  every visible mesh of the scene, in Object Mode and in Edit Mode. It
+  follows the mesh while you work: delete a triangle or join two into a quad
+  (by hand or with Join) and the highlight goes away. The panel shows how
+  many triangles are left. The base mesh is shown, modifiers not applied.
 - **Help**: the **?** button in the panel header explains every setting.
 - **Report**: new quads and triangles left (and how many of them are
   doubtful), in the sidebar and in the status bar. The full numbers
@@ -114,11 +120,14 @@ Buttons:
   chosen in *Method*; in Object Mode it works on the selected objects and
   writes to *Result*, in Edit Mode on the selected faces. After running, the
   settings can be changed in the *Adjust Last Operation* panel (`F9`).
+- **Show Triangles / Hide Triangles** – the live triangle highlight;
+  *Selected* / *Scene* above it chooses the meshes.
 - **Preview** – draw the overlay and the expected numbers. The overlay is a
   snapshot: press Preview again after editing the mesh, or ✕ to hide it.
 
 The operators are also in *Edit Mode → Face* menu and the *Object* menu:
-`mesh.quad_join`, `mesh.quad_join_preview`, `mesh.quad_join_preview_clear`.
+`mesh.quad_join`, `mesh.quad_join_preview`, `mesh.quad_join_preview_clear`,
+`mesh.quad_join_tris_live`.
 
 ### From Python
 

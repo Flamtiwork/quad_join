@@ -816,6 +816,68 @@ class _FakeLayout:
         return lambda *a, **k: None
 
 
+def test_live_triangles_follow_the_mesh():
+    """Show Triangles counts every triangle of the targets and follows the
+    mesh: joined or deleted triangles drop out, in both modes."""
+    tris = sys.modules[ADDON.__name__ + ".tris"]
+    _reset_scene()
+    a = _new_object("LiveA", grid_bm(2))          # 8 triangles
+    b = _new_object("LiveB", grid_bm(4))          # 32 triangles
+    q = _new_object("LiveQ", grid_bm(2, triangulate=False))   # quads only
+    for o in bpy.context.scene.objects:
+        o.select_set(False)
+    a.select_set(True)
+    bpy.context.view_layer.objects.active = a
+    s = bpy.context.scene.quad_join
+    s.live_scope = "SELECTED"
+    assert bpy.ops.mesh.quad_join_tris_live() == {"FINISHED"}
+    try:
+        assert tris.is_active()
+        assert tris.total() == (8, 1), tris.total()
+        entry = tris._state["cache"][a.data.name_full]
+        assert entry["fill"].shape == (24, 3) and entry["lines"].shape == (48, 3)
+        s.live_scope = "SCENE"                    # every visible mesh
+        assert tris.total() == (40, 3), tris.total()
+        b.hide_set(True)
+        assert tris.refresh(bpy.context) == 8
+        b.hide_set(False)
+        s.live_scope = "SELECTED"
+        assert tris.total() == (8, 1), tris.total()
+
+        # Edit Mode: join two triangles into a quad
+        bpy.ops.object.mode_set(mode="EDIT")
+        assert tris.refresh(bpy.context) == 8
+        assert tris._state["cache"][a.data.name_full]["edit"]
+        bm = bmesh.from_edit_mesh(a.data)
+        diag = max(bm.edges, key=lambda e: e.calc_length())
+        bmesh.ops.dissolve_edges(bm, edges=[diag])
+        bmesh.update_edit_mesh(a.data)
+        tris._state["dirty"].add(a.data.name_full)
+        assert tris.refresh(bpy.context) == 6
+        # delete one triangle with an operator: Blender reports the change
+        bm = bmesh.from_edit_mesh(a.data)
+        for f in bm.faces:
+            f.select_set(False)
+        next(f for f in bm.faces if len(f.verts) == 3).select_set(True)
+        bmesh.update_edit_mesh(a.data)
+        tris._state["dirty"] = set()
+        bpy.ops.mesh.delete(type="ONLY_FACE")
+        assert a.data.name_full in tris._state["dirty"], tris._state["dirty"]
+        assert tris.refresh(bpy.context) == 5
+        bpy.ops.object.mode_set(mode="OBJECT")
+        assert tris.refresh(bpy.context) == 5
+        assert not tris._state["cache"][a.data.name_full]["edit"]
+
+        # Object Mode: Join on the object, the highlight follows
+        tris._state["dirty"] = set()
+        assert bpy.ops.mesh.quad_join(result="REPLACE", method="SHAPE") == {"FINISHED"}
+        tris._state["dirty"].add(a.data.name_full)
+        assert tris.refresh(bpy.context) < 5
+    finally:
+        assert bpy.ops.mesh.quad_join_tris_live() == {"FINISHED"}
+    assert not tris.is_active() and tris.total() == (0, 0)
+
+
 def test_panel_has_one_join_button():
     ui = sys.modules[ADDON.__name__ + ".ui"]
     _reset_scene()

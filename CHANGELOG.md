@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.0
+
+- **Show Triangles**: a live highlight, separate from Preview. Every
+  triangle is drawn red with its own outline, on the selected objects or on
+  every visible mesh of the scene (*Selected* / *Scene*), in Object Mode and
+  in Edit Mode. It follows the mesh: delete a triangle or join two into a
+  quad and the highlight goes away. The panel shows the number of
+  triangles. Nothing in the mesh is changed.
+
 ## 1.2.3
 
 - Grid Lines: doubtful cells are no longer joined (*Skip Doubtful*, on by

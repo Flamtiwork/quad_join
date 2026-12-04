@@ -5,7 +5,7 @@ UV seams, material borders or UV splits, with a preview and a report."""
 import bpy
 from bpy.app.handlers import persistent
 
-from . import core, grow, operators, preview, ui
+from . import core, grow, operators, preview, tris, ui
 
 __all__ = ("core", "grow")
 
@@ -13,6 +13,7 @@ __all__ = ("core", "grow")
 @persistent
 def _on_load(_dummy):
     preview.clear()
+    tris.stop()
     operators.LAST_REPORT.clear()
 
 
@@ -27,6 +28,7 @@ def unregister():
     if _on_load in bpy.app.handlers.load_pre:
         bpy.app.handlers.load_pre.remove(_on_load)
     preview.clear()
+    tris.stop()
     ui.unregister()
     for c in reversed(operators.classes):
         bpy.utils.unregister_class(c)

@@ -1,12 +1,21 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import bpy
 
-from . import operators, preview
+from . import operators, preview, tris
 
 
 class QuadJoinSettings(bpy.types.PropertyGroup):
     __annotations__ = dict(operators._settings_props())
     __annotations__.update(operators._result_props())
+    __annotations__["live_scope"] = bpy.props.EnumProperty(
+        name="Triangles On",
+        description="Which meshes Show Triangles highlights",
+        items=(
+            ("SELECTED", "Selected", "The selected objects (and the "
+             "objects in Edit Mode)"),
+            ("SCENE", "Scene", "Every visible mesh object of the scene"),
+        ),
+        default="SELECTED", update=tris.scope_changed)
 
 
 def _pass_settings(op, s):
@@ -66,6 +75,19 @@ class VIEW3D_PT_quad_join(bpy.types.Panel):
             box = layout.box()
             for line in operators.LAST_REPORT:
                 box.label(text=line)
+
+        layout.separator()
+        col = layout.column(align=True)
+        col.use_property_split = False
+        col.row(align=True).prop(s, "live_scope", expand=True)
+        on = tris.is_active()
+        col.operator("mesh.quad_join_tris_live", icon="OVERLAY",
+                     text="Hide Triangles" if on else "Show Triangles",
+                     depress=on)
+        if on:
+            n, k = tris.total()
+            layout.label(text="Triangles: %d in %d object%s"
+                         % (n, k, "" if k == 1 else "s"))
 
 
 def _menu_edit(self, context):
