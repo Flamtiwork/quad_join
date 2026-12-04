@@ -129,6 +129,26 @@ The operators are also in *Edit Mode → Face* menu and the *Object* menu:
 `mesh.quad_join`, `mesh.quad_join_preview`, `mesh.quad_join_preview_clear`,
 `mesh.quad_join_tris_live`.
 
+## Display settings
+
+*Display* section at the bottom of the panel (also in *Preferences → Add-ons
+→ Quad Join*). The settings are stored in the preferences, so they are the
+same in every file.
+
+| Setting | Overlay | Meaning |
+|---|---|---|
+| Color, Opacity | Show Triangles | Fill of a triangle. Opacity 0 = outlines only. |
+| Outlines, Outline Color, Outline Width | Show Triangles | The three edges of every triangle. |
+| X-Ray | Show Triangles | Draw through the mesh: triangles on the far side and behind other objects are visible too. |
+| Edges to Remove | Preview | Color of the edges the join removes. |
+| Show Edges of Kept Triangles, color | Preview | Outline of the triangles the join leaves. |
+| Line Width | Preview | Width of both kinds of lines. |
+| Fill Kept Triangles, Fill Opacity | Preview | Fill of the triangles the join leaves. |
+| Protected / Lines, Doubtful / Border, No Neighbour | Preview | Fill colors by the reason a triangle stays. |
+| X-Ray | Preview | Draw through the mesh. |
+| Surface Offset | both | How far the overlays are lifted off the surface: raise it if an overlay flickers, lower it if it floats. |
+| Reset Display Settings | both | Back to the defaults. |
+
 ### From Python
 
 ```python

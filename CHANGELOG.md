@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.0
+
+- **Display settings**: a *Display* section in the sidebar panel, also in
+  *Preferences → Add-ons → Quad Join*; kept between sessions.
+  - Show Triangles: fill color, opacity, outlines on / off, outline color
+    and width, X-ray (draw through the mesh).
+  - Preview: color of the edges to remove, color of the edges of the
+    triangles that stay (new: these triangles are outlined), line width,
+    fill on / off, fill opacity, the three fill colors by reason, X-ray.
+  - Surface Offset for both overlays, and Reset Display Settings.
+
 ## 1.3.0
 
 - **Show Triangles**: a live highlight, separate from Preview. Every

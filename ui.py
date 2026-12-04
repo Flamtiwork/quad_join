@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import bpy
 
-from . import operators, preview, tris
+from . import operators, prefs, preview, tris
 
 
 class QuadJoinSettings(bpy.types.PropertyGroup):
@@ -90,6 +90,22 @@ class VIEW3D_PT_quad_join(bpy.types.Panel):
                          % (n, k, "" if k == 1 else "s"))
 
 
+class VIEW3D_PT_quad_join_display(bpy.types.Panel):
+    bl_label = "Display"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Quad Join"
+    bl_parent_id = "VIEW3D_PT_quad_join"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        if not prefs.is_stored():
+            self.layout.label(text="Install the extension to change these",
+                              icon="INFO")
+            return
+        prefs.draw(self.layout, prefs.get())
+
+
 def _menu_edit(self, context):
     self.layout.separator()
     self.layout.operator("mesh.quad_join_preview", text="Preview Quad Join")
@@ -101,7 +117,8 @@ def _menu_object(self, context):
     self.layout.operator("mesh.quad_join", text="Quad Join (Keep Sharp/Seams)")
 
 
-classes = (QuadJoinSettings, VIEW3D_PT_quad_join)
+classes = (QuadJoinSettings, VIEW3D_PT_quad_join,
+           VIEW3D_PT_quad_join_display)
 
 
 def register():

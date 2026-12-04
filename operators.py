@@ -419,9 +419,13 @@ HELP_SECTIONS = (
         "Object Mode and in Edit Mode. Delete a triangle or join two into a",
         "quad and the highlight goes away. Base mesh, modifiers not applied.",
     )),
+    ("Display", (
+        "Colors, opacity, line widths and X-ray of Show Triangles and Preview,",
+        "and the surface offset: section Display at the bottom of the panel.",
+    )),
     ("Preview and report", (
         "Preview draws the plan without changing the mesh: green = edges to",
-        "remove; triangles that stay: orange = protected edge, red = line does",
+        "remove; triangles that stay are outlined (yellow) and filled: orange = protected edge, red = line does",
         "not continue / doubtful cell / limits, blue = border or no free",
         "neighbour. It disappears when the selection or the mode changes.",
         "The report shows the new quads and the triangles left.",

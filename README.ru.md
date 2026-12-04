@@ -114,6 +114,25 @@ UV, границы материалов и разрывы UV. Вершины н�
 
 Вызов из Python — в [README.md](README.md).
 
+## Настройки отображения
+
+Раздел *Display* внизу панели (он же в *Preferences → Add-ons → Quad Join*).
+Настройки хранятся в настройках Blender, поэтому одинаковы во всех файлах.
+
+| Настройка | Подсветка | Что значит |
+|---|---|---|
+| Color, Opacity | Show Triangles | Заливка треугольника. Opacity 0 — только контуры. |
+| Outlines, Outline Color, Outline Width | Show Triangles | Три ребра каждого треугольника. |
+| X-Ray | Show Triangles | Рисовать сквозь сетку: видны треугольники с обратной стороны и за другими объектами. |
+| Edges to Remove | Preview | Цвет рёбер, которые алгоритм уберёт. |
+| Show Edges of Kept Triangles, цвет | Preview | Контур треугольников, которые алгоритм оставит. |
+| Line Width | Preview | Толщина обоих видов линий. |
+| Fill Kept Triangles, Fill Opacity | Preview | Заливка остающихся треугольников. |
+| Protected / Lines, Doubtful / Border, No Neighbour | Preview | Цвета заливки по причине, почему треугольник остаётся. |
+| X-Ray | Preview | Рисовать сквозь сетку. |
+| Surface Offset | обе | Насколько подсветка приподнята над поверхностью: увеличить, если мерцает, уменьшить, если «парит». |
+| Reset Display Settings | обе | Вернуть значения по умолчанию. |
+
 ## Разработка
 
 Тесты в фоновом Blender с временным профилем (настройки и расширения

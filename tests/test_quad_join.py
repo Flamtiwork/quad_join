@@ -878,6 +878,44 @@ def test_live_triangles_follow_the_mesh():
     assert not tris.is_active() and tris.total() == (0, 0)
 
 
+def test_display_settings():
+    """Display settings: defaults, reset, and the edges of kept triangles
+    in the preview."""
+    prefs = sys.modules[ADDON.__name__ + ".prefs"]
+    p = prefs.get()
+    assert set(prefs.TRI_KEYS) | set(prefs.PREVIEW_KEYS) | {"lift"} == \
+        set(prefs.DEFAULTS)
+
+    def same(a, b):
+        if isinstance(b, tuple):
+            return all(abs(x - y) < 1e-6 for x, y in zip(a, b))
+        return abs(a - b) < 1e-6 if isinstance(b, float) else a == b
+
+    assert all(same(getattr(p, k), v) for k, v in prefs.DEFAULTS.items())
+    assert prefs.rgba((0.1, 0.2, 0.3), 0.5) == (0.1, 0.2, 0.3, 0.5)
+    if prefs.is_stored():                 # installed as an extension
+        p.tri_color = (0.0, 1.0, 0.0)
+        p.tri_xray = True
+        p.pv_remove_color = (0.0, 0.0, 1.0)
+        p.lift = 2.0
+        assert not same(p.tri_color, prefs.DEFAULTS["tri_color"])
+        assert bpy.ops.mesh.quad_join_display_reset() == {"FINISHED"}
+        assert all(same(getattr(p, k), v) for k, v in prefs.DEFAULTS.items())
+
+    _reset_scene()
+    bm = bmesh.new()
+    bmesh.ops.create_icosphere(bm, subdivisions=1, radius=1.0)   # 20 tris
+    ob = _new_object("Ico", bm)
+    ob.select_set(True)
+    bpy.context.view_layer.objects.active = ob
+    assert bpy.ops.mesh.quad_join_preview() == {"FINISHED"}
+    st = ADDON.preview._state
+    assert len(st["lines"]) == 0                 # nothing to remove
+    assert len(st["keep_lines"]) == 20 * 6, len(st["keep_lines"])
+    assert bpy.ops.mesh.quad_join_preview_clear() == {"FINISHED"}
+    assert st["keep_lines"] == []
+
+
 def test_panel_has_one_join_button():
     ui = sys.modules[ADDON.__name__ + ".ui"]
     _reset_scene()

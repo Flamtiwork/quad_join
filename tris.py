@@ -20,8 +20,8 @@ import numpy as np
 from bpy.app.handlers import persistent
 from gpu_extras.batch import batch_for_shader
 
-COLOR_FILL = (1.0, 0.05, 0.05, 0.45)
-COLOR_LINE = (1.0, 0.0, 0.0, 1.0)
+from . import prefs
+
 DEBOUNCE = 0.12      # seconds between a change and re-reading the mesh
 LIFT = 3e-4          # overlay offset along the normal, relative to the size
 
@@ -110,7 +110,7 @@ def read(ob):
         length = np.linalg.norm(nrm, axis=1, keepdims=True)
         nrm = nrm / np.maximum(length, 1e-20)
         size = float((tris.max(axis=(0, 1)) - tris.min(axis=(0, 1))).max())
-        tris = tris + nrm[:, None, :] * (size * LIFT)
+        tris = tris + nrm[:, None, :] * (size * LIFT * prefs.get().lift)
     return {
         "edit": edit,
         "count": n,
@@ -217,8 +217,23 @@ def _batches(entry):
     )
 
 
+def settings_changed():
+    """Display settings changed. Colors apply on the next redraw; the
+    surface offset is baked into the cache, so it is re-read."""
+    if not is_active():
+        return
+    lift = prefs.get().lift
+    if _state.get("lift") != lift:
+        _state["lift"] = lift
+        _state["cache"].clear()
+        _schedule()
+    _redraw()
+
+
 def _draw():
     context = bpy.context
+    p = prefs.get()
+    fill = p.tri_opacity > 0.0
     cache = _state["cache"]
     stale = False
     try:
@@ -229,7 +244,7 @@ def _draw():
         stale = True
     try:
         gpu.state.blend_set("ALPHA")
-        gpu.state.depth_test_set("LESS_EQUAL")
+        gpu.state.depth_test_set("NONE" if p.tri_xray else "LESS_EQUAL")
         gpu.state.face_culling_set("NONE")
         viewport = gpu.state.viewport_get()
         for ob in objs:
@@ -245,14 +260,19 @@ def _draw():
             (fs, fb), (ls, lb) = entry["batches"]
             with gpu.matrix.push_pop():
                 gpu.matrix.multiply_matrix(ob.matrix_world)
-                fs.bind()
-                fs.uniform_float("color", COLOR_FILL)
-                fb.draw(fs)
-                ls.bind()
-                ls.uniform_float("color", COLOR_LINE)
-                ls.uniform_float("viewportSize", (viewport[2], viewport[3]))
-                ls.uniform_float("lineWidth", 1.5)
-                lb.draw(ls)
+                if fill:
+                    fs.bind()
+                    fs.uniform_float("color",
+                                     prefs.rgba(p.tri_color, p.tri_opacity))
+                    fb.draw(fs)
+                if p.tri_outline:
+                    ls.bind()
+                    ls.uniform_float("color",
+                                     prefs.rgba(p.tri_outline_color))
+                    ls.uniform_float("viewportSize",
+                                     (viewport[2], viewport[3]))
+                    ls.uniform_float("lineWidth", p.tri_line_width)
+                    lb.draw(ls)
     finally:
         gpu.state.depth_test_set("NONE")
         gpu.state.blend_set("NONE")
@@ -265,6 +285,7 @@ def start(context):
         return
     _state["cache"].clear()
     _state["dirty"] = set()
+    _state["lift"] = prefs.get().lift
     _state["handle"] = bpy.types.SpaceView3D.draw_handler_add(
         _draw, (), "WINDOW", "POST_VIEW")
     if _on_depsgraph not in bpy.app.handlers.depsgraph_update_post:
